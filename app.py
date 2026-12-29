@@ -102,22 +102,22 @@ def add_song(path, title=None):
 
 # ---------- audio ----------
 def render(items, preview):
-    """items: [[name, entry bar, exit bar or None], ...]. Results are cached by content."""
+    """items: [[name, entry bar, exit bar or None, "blend" or "cut"], ...]. Results are cached by content."""
     checked = []
-    for name, a, b in items:
+    for name, a, b, style in items:
         song = songs[name]
         a, b = int(a), None if b is None else int(b)
         if not 0 <= a < len(song["bars"]) or (b is not None and not a < b < len(song["bars"])):
             raise SongError("exit_before_entry")
-        checked.append((song, a, b))
+        checked.append((song, a, b, "blend" if style == "blend" else "cut"))
     if not checked:
         raise SongError("empty_mix")
-    identity = json.dumps([engine.VERSION, preview, [(s["name"], s["length"], s["bars"][a]["t"], b) for s, a, b in checked]])
+    identity = json.dumps([engine.VERSION, engine.RENDER_VERSION, preview, [(s["name"], s["length"], s["bars"][a]["t"], b, style) for s, a, b, style in checked]])
     key = hashlib.sha1(identity.encode()).hexdigest()[:16]
     path, info = AUDIO / f"{key}.mp3", AUDIO / f"{key}.json"
     with render_lock:
         if not (path.exists() and info.exists()):
-            y, starts = engine.render_mix(checked, (10, 14) if preview else None)
+            y, starts = engine.render_mix(checked, preview)
             engine.save_mp3(y, path)
             info.write_text(json.dumps(dict(starts=starts, seconds=round(len(y) / engine.SR, 2))))
             for old in sorted(AUDIO.glob("*.mp3"), key=lambda p: -p.stat().st_mtime)[60:]:
@@ -146,6 +146,12 @@ def api_suggest(body):
     return engine.suggest(songs[body["name"]], int(body["in"]), others, bool(body.get("best_only", True)))
 
 
+def api_overlap(body):
+    """How long two songs can play together at a spot the user picked. None if they cannot."""
+    a, b = songs[body["from"]], songs[body["to"]]
+    return engine.overlap(engine.plan_blend(a, int(body["start"]), int(body["out"]), b, int(body["in"])))
+
+
 def api_render(body):
     items = [list(i) for i in body["items"]]
     preview = bool(body.get("preview"))
@@ -165,7 +171,7 @@ def api_remove(body):
     return {}
 
 
-ACTIONS = {"/api/start": api_start, "/api/suggest": api_suggest, "/api/render": api_render, "/api/remove": api_remove}
+ACTIONS = {"/api/start": api_start, "/api/suggest": api_suggest, "/api/overlap": api_overlap, "/api/render": api_render, "/api/remove": api_remove}
 
 
 PAGES = {

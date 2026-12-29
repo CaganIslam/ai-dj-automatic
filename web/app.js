@@ -9,10 +9,11 @@ const audio = $("audio");
 let lang = localStorage.lang || (navigator.language.startsWith("tr") ? "tr" : "en");
 let T = LANGUAGES[lang];
 let songs = {}, order = [], bestOnly = true;
-let mix = [];          // [{name, in, out}] bars; out is null for the song that is playing now
+let mix = [];          // [{name, in, out, style}] bars; out is null for the song that is playing now
 let suggestions = [];  // per next song: up to 3 options
 let next = null;       // name of the song shown on the lower strip
-let picked = null;     // {out, in, custom}
+let picked = null;     // {out, in, overlap, custom}; overlap is [seconds before, after] the switch, or null
+let wanted = "blend";  // "blend" or "cut", used when the songs allow it
 let sounding = null;   // key of the option being played, or "all"
 let request = 0;
 
@@ -63,7 +64,7 @@ function drawSongs() {
 }
 
 /* ---- flow ---- */
-async function begin(name) { const r = await api("/api/start", { name, best_only: bestOnly }); mix = [{ name: r.name, in: r.in, out: null }]; await getSuggestions(); }
+async function begin(name) { const r = await api("/api/start", { name, best_only: bestOnly }); mix = [{ name: r.name, in: r.in, out: null, style: null }]; await getSuggestions(); }
 async function getSuggestions(keep) {
   const id = ++request, p = playing();
   const r = await api("/api/suggest", { name: p.name, in: p.in, best_only: bestOnly, exclude: mix.map(m => m.name) });
@@ -71,11 +72,12 @@ async function getSuggestions(keep) {
   suggestions = r;
   const i = Math.max(0, keep ? r.findIndex(o => o[0].to === keep) : 0);
   if (!r.length) { next = picked = null; return draw(); }
-  if (!(keep && picked && next === keep)) { next = r[i][0].to; picked = { out: r[i][0].out, in: r[i][0].in }; }
+  if (!(keep && picked && next === keep)) { next = r[i][0].to; picked = pick(r[i][0]); }
   draw();
 }
-function showNext(name) { const o = suggestions.find(o => o[0].to === name); if (!o) return; stop(); next = name; picked = { out: o[0].out, in: o[0].in }; draw(); }
-function accept(o) { stop(); playing().out = o.out; mix.push({ name: next, in: o.in, out: null }); next = picked = null; return getSuggestions(); }
+function showNext(name) { const o = suggestions.find(o => o[0].to === name); if (!o) return; stop(); next = name; picked = pick(o[0]); draw(); }
+const pick = o => ({ out: o.out, in: o.in, overlap: o.overlap }), styleOf = o => o.overlap && wanted === "blend" ? "blend" : "cut";
+function accept(o) { stop(); Object.assign(playing(), { out: o.out, style: wanted }); mix.push({ name: next, in: o.in, out: null, style: null }); next = picked = null; return getSuggestions(); }
 const optionsForNext = () => suggestions.find(o => o[0].to === next);
 
 /* ---- strips: one bar of music is one block, height is loudness, colour is the section ---- */
@@ -106,7 +108,13 @@ const clamp = (side, bar) => side === "out" ? Math.max(playing().in + 4, Math.mi
 const nearestBar = (name, t) => data(name).bars.reduce((best, b, i, L) => Math.abs(b.t - t) < Math.abs(L[best].t - t) ? i : best, 0);
 function moveTo(side, bar) {
   bar = clamp(side, bar); if (picked[side] === bar) return;
-  stop(); picked = { ...picked, [side]: bar }; picked.custom = !optionsForNext().some(o => o.out === picked.out && o.in === picked.in); drawSpots(); drawOptions();
+  stop(); picked = { ...picked, [side]: bar }; const known = optionsForNext().find(o => o.out === picked.out && o.in === picked.in);
+  picked.custom = !known; if (known) picked.overlap = known.overlap; else checkOverlap(); drawSpots(); drawOptions();
+}
+let overlapTimer;
+function checkOverlap() { // ask the engine how long the songs can play together at a spot the user picked
+  clearTimeout(overlapTimer); const mine = picked, p = playing();
+  overlapTimer = setTimeout(guard(async () => { const o = await api("/api/overlap", { from: p.name, start: p.in, out: mine.out, to: next, in: mine.in }); if (picked === mine) { mine.overlap = o; drawSpots(); drawOptions(); } }), 150);
 }
 for (const [id, side] of [["stripA", "out"], ["stripB", "in"]]) {
   const box = $(id), name = () => side === "out" ? playing().name : next; let x0 = null, t0;
@@ -121,19 +129,23 @@ const spot = (word, name, bar, isExit) => [word, el("b", { textContent: clock(ti
 function drawSpots() {
   const a = playing().name; $("nameA").textContent = songs[a].title; $("nameB").textContent = songs[next].title;
   slide($("stripA"), timeOf(a, picked.out)); slide($("stripB"), timeOf(next, picked.in));
+  const [before, after] = styleOf(picked) === "blend" ? picked.overlap : [0, 0]; $("stripB").style.setProperty("--before", before * scale() + "px"); $("stripA").style.setProperty("--after", after * scale() + "px");
   $("spotA").replaceChildren(...spot(T.end_at, a, picked.out, true)); $("spotB").replaceChildren(...spot(T.start_at, next, picked.in, false));
   for (const [id, name, bar, isExit] of [["stripA", a, picked.out, true], ["stripB", next, picked.in, false]]) Object.assign($(id), { ariaValueMin: 0, ariaValueMax: data(name).bars.length - 1, ariaValueNow: bar, ariaValueText: `${clock(timeOf(name, bar))}, ${spotName(name, bar, isExit)}` });
 }
 const keyOf = o => `${o.out}-${o.in}`, sentence = parts => { const s = parts.join(", "); return s[0].toLocaleUpperCase(lang) + s.slice(1); };
 function drawOptions() {
-  const list = optionsForNext().map(o => ({ ...o, why: sentence(o.reasons.map(r => T.reason[r])) })), a = playing().name, top = suggestions[0][0].to;
-  if (picked.custom) { const clean = Math.min(data(a).bars[picked.out].out_clean, data(next).bars[picked.in].in_clean); list.unshift({ out: picked.out, in: picked.in, custom: true, why: sentence([T.your_spot, ...(clean < VOCAL_RISK ? [T.reason.vocal_risk] : [])]) }); }
+  const together = o => styleOf(o) === "blend" ? [T.together(Math.round(o.overlap[0] + o.overlap[1]))] : [];
+  const list = optionsForNext().map(o => ({ ...o, why: sentence([...together(o), ...o.reasons.map(r => T.reason[r])]) })), a = playing().name, top = suggestions[0][0].to;
+  if (picked.custom) { const clean = Math.min(data(a).bars[picked.out].out_clean, data(next).bars[picked.in].in_clean); list.unshift({ ...pick(picked), custom: true, why: sentence([T.your_spot, ...together(picked), ...(clean < VOCAL_RISK ? [T.reason.vocal_risk] : [])]) }); }
   $("heading").textContent = T.from_to(songs[a].title, songs[next].title);
   $("sub").textContent = suggestions.length > 1 ? (top === next ? T.best_next : T.also_ok(songs[top].title)) : "";
+  const canBlend = !!picked.overlap, blending = styleOf(picked) === "blend"; $("blend").disabled = !canBlend; $("blend").ariaPressed = blending; $("cut").ariaPressed = !blending;
+  $("styleNote").textContent = !canBlend ? T.style_none : blending ? T.style_blend : T.style_cut;
   $("options").replaceChildren(...list.map(o => {
     const on = sounding === keyOf(o), selected = o.out === picked.out && o.in === picked.in;
     const listen = el("button", { textContent: on ? T.stop : T.listen }), use = el("button", { textContent: T.choose, className: selected ? "primary" : "" });
-    listen.onclick = guard(async () => { if (on) return stop(); if (!selected) { picked = { out: o.out, in: o.in }; drawSpots(); } await preview(o); });
+    listen.onclick = guard(async () => { if (on) return stop(); if (!selected) { picked = pick(o); drawSpots(); } await preview(o); });
     use.onclick = guard(() => accept(o));
     return el("div", { className: "option" + (selected ? " selected" : "") },
       el("div", { className: "spots" }, el("span", {}, ...spot(T.end_at, a, o.out, true)), el("span", {}, ...spot(T.start_at, next, o.in, false))),
@@ -166,13 +178,13 @@ let needleFrame;
 function stop() { audio.pause(); sounding = null; cancelAnimationFrame(needleFrame); $("needle").classList.add("hidden"); if (mix.length) { drawMix(); if (next && picked) drawOptions(); } }
 async function preview(o) {
   stop(); const mine = sounding = keyOf(o), p = playing(); drawOptions(); let r;
-  try { r = await api("/api/render", { items: [[p.name, p.in, o.out], [next, o.in, null]], preview: true }); } catch (e) { stop(); throw e; }
+  try { r = await api("/api/render", { items: [[p.name, p.in, o.out, wanted], [next, o.in, null, "cut"]], preview: true }); } catch (e) { stop(); throw e; }
   if (sounding !== mine) return;
   audio.src = r.url; await audio.play(); $("needle").classList.remove("hidden");
   (function move() { $("needle").style.left = `calc(50% + ${(audio.currentTime - r.starts[1]) * scale()}px)`; needleFrame = requestAnimationFrame(move); })();
 }
 audio.onended = stop;
-const renderAll = () => api("/api/render", { items: mix.map(m => [m.name, m.in, m.out]), best_only: bestOnly });
+const renderAll = () => api("/api/render", { items: mix.map(m => [m.name, m.in, m.out, m.style]), best_only: bestOnly });
 $("playAll").onclick = guard(async () => {
   if (sounding === "all") return stop();
   stop(); sounding = "all"; $("playAll").textContent = T.preparing; let r;
@@ -190,6 +202,8 @@ const setMode = best => guard(async () => {
   stop(); bestOnly = best; $("best").ariaPressed = best; $("long").ariaPressed = !best;
   if (mix.length === 1) await begin(mix[0].name); else if (mix.length) { picked = null; await getSuggestions(next); }
 });
+const setStyle = s => () => { if (wanted === s) return; stop(); wanted = s; drawSpots(); drawOptions(); };
+$("blend").onclick = setStyle("blend"); $("cut").onclick = setStyle("cut");
 $("best").onclick = setMode(true); $("long").onclick = setMode(false); $("lang").onclick = () => setLanguage(T.other);
 
 /* ---- files ---- */

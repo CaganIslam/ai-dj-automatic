@@ -57,3 +57,47 @@ def test_safe_name():
     assert app.safe_name("Çığlık Ğüşİ (live)") == "ciglik-gusi-live"
     assert app.safe_name("../../etc") == "etc"
     assert app.safe_name("???") == "song"
+
+
+def test_blend_lands_on_the_entry():
+    plan = engine.plan_blend(song("a"), 10, 40, song("b"), 40)
+    assert plan["lead"] == 8 and plan["first"] == 32 and plan["before"] == 16.0
+    double = engine.plan_blend(song("a"), 10, 40, song("b", bar=1.0), 40)  # b counts two bars for each bar of a
+    assert double["first"] == 40 - 2 * double["lead"]
+
+
+def test_blend_never_covers_most_of_the_old_song():
+    plan = engine.plan_blend(song("a"), 10, 20, song("b"), 40)
+    assert plan["before"] <= 10
+
+
+def test_blend_needs_similar_tempo():
+    assert engine.plan_blend(song("a"), 10, 40, song("far", bar=2.5), 40) is None
+
+
+def test_blend_without_room_before_the_entry_uses_the_old_songs_ending():
+    plan = engine.plan_blend(song("a"), 10, 40, song("b"), 0)
+    assert plan["lead"] == 0 and plan["before"] == 0 and plan["after"] > 0
+
+
+def test_overlap_does_not_count_silence_after_the_old_song():
+    a = song("a")
+    for bar in a["bars"][40:]:
+        bar["power"] = 0.06
+    plan = engine.plan_blend(a, 10, 40, song("b"), 40)
+    assert plan["before"] == 16.0 and plan["after"] == 0
+
+
+def test_limit_only_touches_loud_moments():
+    y = np.full((engine.SR * 2, 2), 0.5, np.float32)
+    y[engine.SR : engine.SR + 2000] = 1.8
+    out = engine.limit(y)
+    assert np.abs(out).max() <= 0.93
+    assert np.allclose(out[: engine.SR // 2], 0.5)
+
+
+def test_beat_offset():
+    clicks = np.zeros((engine.SR * 4, 2), np.float32)
+    clicks[:: engine.SR // 2] = 1
+    clicks = np.apply_along_axis(lambda c: np.convolve(c, np.exp(-np.arange(800) / 100), "same"), 0, clicks).astype(np.float32)
+    assert abs(engine._beat_offset(clicks, np.roll(clicks, int(0.02 * engine.SR), 0)) - 0.02) < 0.004

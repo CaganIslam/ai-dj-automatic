@@ -53,8 +53,10 @@ button:disabled{opacity:.45;cursor:default}
 .strip svg{position:absolute;top:0;left:50%;height:100%;overflow:visible;transition:transform .45s cubic-bezier(.3,.8,.3,1)}
 .strip.dragging svg{transition:none}
 .strip text{font:600 13px var(--body);fill:#c9d6e0}
-.shade{position:absolute;top:0;bottom:0;width:50%;background:var(--ink);opacity:.72;pointer-events:none}
-#stripA .shade{right:0}#stripB .shade{left:0}
+.shade{position:absolute;top:0;bottom:0;width:50%;opacity:.72;pointer-events:none}
+/* where both songs play, the shade opens up */
+#stripA .shade{right:0;background:linear-gradient(to right,transparent,var(--ink) var(--after,0px))}
+#stripB .shade{left:0;background:linear-gradient(to left,transparent,var(--ink) var(--before,0px))}
 .seam{position:absolute;left:50%;top:0;bottom:0;width:3px;margin-left:-1.5px;background:#fff;pointer-events:none;z-index:2}
 .seam::before{content:attr(data-label);position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);background:#fff;color:var(--ink);font:700 14px/1 var(--narrow);padding:5px 9px;border-radius:4px}
 .needle{position:absolute;top:0;bottom:0;width:2px;background:var(--instrumental);z-index:3;pointer-events:none}
@@ -67,6 +69,7 @@ button:disabled{opacity:.45;cursor:default}
 /* suggestions */
 .section{padding-top:26px;padding-bottom:8px}
 .section>p{color:var(--muted);margin-top:4px}
+.style{display:inline-flex;margin-top:14px}
 .option{display:grid;grid-template-columns:1fr auto;gap:4px 20px;align-items:center;padding:14px 16px;margin-top:10px;background:var(--paper);border-radius:6px;border-left:8px solid transparent}
 .option.selected{border-left-color:var(--chorus)}
 .option .spots{display:flex;flex-wrap:wrap;gap:4px 34px}

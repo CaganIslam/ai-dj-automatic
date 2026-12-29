@@ -45,8 +45,9 @@ To uninstall, delete `~/AI-DJ-Automatic`, the Desktop shortcut and those cache f
 1. Drop at least two songs on the page (mp3, m4a, wav, flac, ogg, aiff). Each takes about 15 seconds to analyze.
 2. Pick the first song, or press **You pick**.
 3. Press **Listen** on a suggestion. If you like it, press **Use this**. The next song becomes the current one.
-4. Not happy with the spot? Drag either strip left or right. It snaps to the beat.
-5. Press **Download mp3**.
+4. Choose **Play together** to overlap the two songs like a DJ, or **Switch directly** for a clean cut.
+5. Not happy with the spot? Drag either strip left or right. It snaps to the beat.
+6. Press **Download mp3**.
 
 **Best parts only** plays 20 to 50 seconds of each song. **Play longer** lets songs run and switches after a chorus.
 
@@ -58,7 +59,8 @@ The page is in English or Turkish, following your browser. You can switch at the
 2. All-In-One finds beats, bars and sections.
 3. Possible exits (chorus ends) and entries (chorus starts) move to a nearby bar where the singer pauses, so lines are not cut in half.
 4. Pairs of exit and entry are scored on tempo, key, energy, vocals, and how strong that part of the song is.
-5. Songs always play at their own speed. If the tempos are within 8%, an instrumental tail of the old song is matched to the beat of the new one. Otherwise the last beat echoes out.
+5. When two songs play together, the new one fades in under the last 4 to 8 bars of the old one, without its vocals. Halfway, it takes over the drums, and the bass too if the keys match. Its chorus lands exactly when the old song ends, and the old song fades out over the next bars.
+6. The songs keep their own speed. Only the quieter one of the two is stretched to the beat of the other during the overlap. Songs more than 12% apart in tempo cannot overlap, so they switch with a short echo.
 
 No language model is involved.
 
