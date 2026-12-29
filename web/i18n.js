@@ -7,7 +7,7 @@ const LANGUAGES = {
     decks: "Playing now and up next", playing: "playing", up_next: "up next", strip_a: "Where the playing song ends", strip_b: "Where the next song starts",
     seam: "switch", drag_hint: "Drag a strip to move the switch", drop: "Drop to add",
     l_chorus: "chorus", l_verse: "verse", l_inst: "instrumental, solo, bridge", l_edge: "intro, outro",
-    pause: "Pause", resume: "Continue", finish: "Stop", ask_how: "3. How should it switch?",
+    pause: "Pause", resume: "Continue", finish: "Stop", ask_agent: a => `Ask ${a}`, wish: "For example: make it softer, or: what should come next?", send: "Ask", thinking: "Thinking", says: (a, w) => `${a}: ${w}`, ask_how: "3. How should it switch?",
     how: {
       vocals: ["New vocals over this beat", "This song's beat goes on, the next song's vocals start over it. Then its own beat drops."],
       beat: ["New beat under these vocals", "The next song's beat comes in while this song is still singing, then its vocals follow."],
@@ -30,7 +30,7 @@ const LANGUAGES = {
     exit(p) { if (!p.label) return "when the song ends"; const s = p.label === "chorus" ? this.chorus(p.n) + (p.turn < p.turns ? `, round ${p.turn}` : "") : this.label[p.label] || "this part"; return `after ${s}`; },
     middle(s) { return `in the middle of ${s.label === "chorus" ? this.chorus(s.n) : "the " + (this.label[s.label] || "part")}`; },
     reason: { tempo_same: "almost the same speed", tempo_close: "similar speed", tempo_near: "speeds are a little apart", tempo_far: "very different speeds", keys_match: "the notes fit", energy_same: "energy stays up", energy_up: "energy goes up", energy_down: "calms down a little", vocal_risk: "may cut a line" },
-    error: { unsupported_file: f => `${f}: add an mp3, m4a or wav file`, unreadable_file: "This file cannot be opened. It may be locked or broken", too_short: "This song is too short", no_beat: "No steady beat found in this song", no_sections: "No good place to switch found in this song", analysis_failed: "This song could not be analyzed", too_late: "Too late for that place, pick a later one", no_room: "That is too close to the end of the song", song_missing: "This song is no longer in the list", render_failed: "The audio could not be prepared", offline: "The app is closed. Open it again", unknown: "Something went wrong" },
+    error: { unsupported_file: f => `${f}: add an mp3, m4a or wav file`, unreadable_file: "This file cannot be opened. It may be locked or broken", too_short: "This song is too short", no_beat: "No steady beat found in this song", no_sections: "No good place to switch found in this song", analysis_failed: "This song could not be analyzed", too_late: "Too late for that place, pick a later one", no_room: "That is too close to the end of the song", song_missing: "This song is no longer in the list", render_failed: "The audio could not be prepared", no_agent: "No AI agent found on this Mac", agent_failed: "The agent did not answer. Open it once in Terminal and check that you are signed in", offline: "The app is closed. Open it again", unknown: "Something went wrong" },
   },
   tr: {
     other_language: "English", other: "en",
@@ -38,7 +38,7 @@ const LANGUAGES = {
     decks: "Çalan ve sıradaki şarkı", playing: "çalıyor", up_next: "sıradaki", strip_a: "Çalan şarkının bittiği yer", strip_b: "Sıradaki şarkının başladığı yer",
     seam: "geçiş", drag_hint: "Yeri değiştirmek için şeridi sürükle", drop: "Bırak, ekleyeyim",
     l_chorus: "nakarat", l_verse: "sözlü bölüm", l_inst: "sözsüz, solo, köprü", l_edge: "giriş, kapanış",
-    pause: "Duraklat", resume: "Devam et", finish: "Bitir", ask_how: "3. Nasıl geçsin?",
+    pause: "Duraklat", resume: "Devam et", finish: "Bitir", ask_agent: a => `Ajana sor (${a})`, wish: "Mesela: daha yumuşak geçsin, ya da: sıradaki ne olsun?", send: "Sor", thinking: "Düşünüyor", says: (a, w) => `${a}: ${w}`, ask_how: "3. Nasıl geçsin?",
     how: {
       vocals: ["Yeni söz, bu ritmin üstünde", "Bu şarkının ritmi devam eder, sıradakinin sözü üstüne girer. Sonra kendi ritmi patlar."],
       beat: ["Yeni ritim, bu sözün altında", "Bu şarkı hâlâ söylerken altına sıradakinin ritmi girer, sonra onun sözü başlar."],
@@ -62,6 +62,6 @@ const LANGUAGES = {
     exit(p) { if (!p.label) return "şarkı bitince"; return `${p.label === "chorus" ? this.chorus(p.n) + (p.turn < p.turns ? `ın ${p.turn}. turu` : "") : this.label[p.label] || "bölüm"} bitince`; },
     middle(s) { return `${s.label === "chorus" ? this.chorus(s.n) : this.label[s.label] || "bölüm"} ortasında`; },
     reason: { tempo_same: "hızları neredeyse aynı", tempo_close: "hızları yakın", tempo_near: "hızları biraz farklı", tempo_far: "hızları çok farklı", keys_match: "notaları uyumlu", energy_same: "enerji düşmüyor", energy_up: "enerji yükseliyor", energy_down: "biraz sakinleşiyor", vocal_risk: "söz bölünebilir" },
-    error: { unsupported_file: f => `${f}: mp3, m4a ya da wav dosyası at`, unreadable_file: "Bu dosya açılmıyor. Kilitli ya da bozuk olabilir", too_short: "Bu şarkı çok kısa", no_beat: "Bu şarkıda düzenli bir ritim bulamadım", no_sections: "Bu şarkıda geçiş yapılacak bir yer bulamadım", analysis_failed: "Bu şarkı çözümlenemedi", too_late: "Orası için geç kaldık, daha ileride bir yer seç", no_room: "Orası şarkının sonuna çok yakın", song_missing: "Bu şarkı artık listede yok", render_failed: "Ses hazırlanamadı", offline: "Uygulama kapalı. Tekrar aç", unknown: "Bir şey ters gitti" },
+    error: { unsupported_file: f => `${f}: mp3, m4a ya da wav dosyası at`, unreadable_file: "Bu dosya açılmıyor. Kilitli ya da bozuk olabilir", too_short: "Bu şarkı çok kısa", no_beat: "Bu şarkıda düzenli bir ritim bulamadım", no_sections: "Bu şarkıda geçiş yapılacak bir yer bulamadım", analysis_failed: "Bu şarkı çözümlenemedi", too_late: "Orası için geç kaldık, daha ileride bir yer seç", no_room: "Orası şarkının sonuna çok yakın", song_missing: "Bu şarkı artık listede yok", render_failed: "Ses hazırlanamadı", no_agent: "Bu Mac'te yapay zeka ajanı bulamadım", agent_failed: "Ajan cevap vermedi. Terminalde bir kez açıp giriş yaptığından emin ol", offline: "Uygulama kapalı. Tekrar aç", unknown: "Bir şey ters gitti" },
   },
 };

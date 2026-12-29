@@ -16,6 +16,7 @@ let picked = null;     // {out, in, pair, style}; pair.styles lists the ways to 
 let byHand = {};       // {out, in, style}: which of the three the user has set
 let phase = "choose";  // "choose", "preparing" or "armed"
 let ranking = [], played = new Set(), loading = null, over = false, request = 0;
+let agent = null, asking = false, answer = "";   // the AI agent on this Mac, if there is one
 
 /* ---- helpers ---- */
 class ApiError extends Error { constructor(body) { super(body.code); const m = T.error[body.code] || T.error.unknown; this.text = typeof m === "function" ? m(body.file) : m; } }
@@ -34,7 +35,7 @@ function setLanguage(l) {
   lang = localStorage.lang = l; T = LANGUAGES[l]; document.documentElement.lang = l;
   document.querySelectorAll("[data-t]").forEach(e => e.textContent = T[e.dataset.t]);
   document.querySelectorAll("[data-aria]").forEach(e => e.ariaLabel = T[e.dataset.aria]);
-  $("seam").dataset.label = T.seam; $("waiting").textContent = T.waiting; document.body.dataset.drop = T.drop; draw();
+  $("wish").placeholder = T.wish; $("seam").dataset.label = T.seam; $("waiting").textContent = T.waiting; document.body.dataset.drop = T.drop; draw();
 }
 
 /* ---- song list ---- */
@@ -75,7 +76,7 @@ async function begin(name) {
 }
 async function choose(name) {
   if (!live.cancel()) return;
-  const id = ++request; next = name; spots = picked = null; byHand = {}; phase = "choose"; draw(); live.track(name).catch(() => {});
+  const id = ++request; next = name; answer = ""; spots = picked = null; byHand = {}; phase = "choose"; draw(); live.track(name).catch(() => {});
   const found = await api("/api/spots", { from: current.name, start: current.start, to: name, best_only: bestOnly });
   if (id !== request || !current) return;
   spots = found; suggest(); draw();
@@ -104,6 +105,23 @@ function setPicked(out, into) {
 function setOut(bar) { byHand.out = true; setPicked(bar, byHand.in ? picked.in : bestPair(bar)?.in ?? picked.in); }
 function setIn(bar) { byHand.in = true; setPicked(picked.out, bar); }
 
+/* The agent only fills in the choices, the user still confirms. */
+async function askAgent() {
+  if (asking || !current) return;
+  const from = current.name, to = next; asking = true; answer = ""; drawAsk();
+  try {
+    const r = await api("/api/ask", { from, start: current.start, clean: current.clean, position: live.position(), to, played: [...played], text: $("wish").value, lang, best_only: bestOnly });
+    if (current?.name !== from || next !== to || phase !== "choose") return; // the set has moved on
+    if (r.song && r.song !== next) await choose(r.song);
+    else if (r.out !== null && spots && possible(r.out)) { byHand = { out: true, in: true, style: true }; picked.style = r.style; setPicked(r.out, r.in); }
+    answer = r.why ? T.says(r.agent, r.why) : ""; $("wish").value = ""; draw(true);
+  } finally { asking = false; drawAsk(); }
+}
+function drawAsk() {
+  $("ask").classList.toggle("hidden", !(agent && current && phase === "choose")); if (!agent) return;
+  $("askLabel").textContent = T.ask_agent(agent); $("send").textContent = asking ? T.thinking : T.send; $("send").disabled = asking; $("answer").textContent = answer;
+}
+
 async function confirmSwitch() {
   const id = ++request, p = picked, to = next; phase = "preparing"; draw();
   try {
@@ -120,7 +138,7 @@ function finish() { request++; live.stop(); current = next = spots = picked = lo
 
 function onSwap(bar) {
   const height = $("stripB").offsetTop - $("stripA").offsetTop;
-  played.add(current.name); current = { name: next, start: picked.in, clean: bar }; next = spots = picked = null; byHand = {}; phase = "choose"; request++; draw();
+  played.add(current.name); current = { name: next, start: picked.in, clean: bar }; next = spots = picked = null; answer = ""; byHand = {}; phase = "choose"; request++; draw();
   if (!matchMedia("(prefers-reduced-motion:reduce)").matches) $("stripA").animate([{ transform: `translateY(${height}px)` }, { transform: "none" }], { duration: 550, easing: "cubic-bezier(.3,.8,.3,1)" });
   guard(getRanking)();
 }
@@ -232,7 +250,7 @@ function drawClock() {
   requestAnimationFrame(frame);
 })();
 function draw(keepStrips) {
-  drawSongs(); $("decks").classList.toggle("hidden", !current); $("empty").classList.toggle("hidden", !!current); drawDock();
+  drawSongs(); $("decks").classList.toggle("hidden", !current); $("empty").classList.toggle("hidden", !!current); drawDock(); drawAsk();
   if (current) { drawDecks(keepStrips === true); return drawPlaces(); }
   $("choose").classList.add("hidden");
   const ready = order.filter(n => songs[n].state === "ready"), busy = order.some(n => isBusy(songs[n])), [title, text, button] = $("empty").children;
@@ -243,6 +261,7 @@ function draw(keepStrips) {
 }
 
 /* ---- buttons ---- */
+$("ask").onsubmit = e => { e.preventDefault(); guard(askAgent)(); };
 const togglePause = guard(async () => { if (!current) return; await (live.paused ? live.ctx.resume() : live.ctx.suspend()); drawDock(); });
 $("pause").onclick = togglePause; $("finish").onclick = finish;
 $("ok").onclick = guard(() => phase === "armed" ? change() : confirmSwitch());
@@ -267,4 +286,5 @@ addEventListener("drop", e => { e.preventDefault(); depth = 0; dropping(false); 
 addEventListener("resize", () => { if (current) draw(); });
 
 setLanguage(lang);
+api("/api/agent").then(r => { agent = r.name; drawAsk(); }).catch(() => {});
 (function loop() { poll().catch(() => {}).finally(() => setTimeout(loop, Object.values(songs).some(isBusy) ? 1200 : 4000)); })();

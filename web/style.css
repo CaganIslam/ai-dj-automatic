@@ -76,6 +76,13 @@ button:disabled{opacity:.45;cursor:default}
 .past{position:absolute;top:0;bottom:0;left:0;width:0;background:var(--ink);opacity:.62;pointer-events:none}
 .row .time{font-variant-numeric:tabular-nums;font-size:15px;color:#b9c9d6}
 
+/* the user's own AI agent */
+.ask{display:flex;align-items:center;gap:10px 12px;flex-wrap:wrap;padding-top:20px}
+.ask label{font:700 18px/1 var(--narrow)}
+.ask input{flex:1 1 240px;min-width:0;font:500 16px/1.2 var(--body);color:inherit;padding:11px 14px;border:0;border-radius:6px;background:var(--paper)}
+.ask input::placeholder{color:var(--muted)}
+.ask p{flex:1 0 100%;font-weight:600}.ask p:empty{display:none}
+
 /* where to end, where to start */
 .choose{display:grid;grid-template-columns:repeat(3,1fr);gap:24px;padding-top:26px;padding-bottom:30px}
 .places{display:grid;gap:8px;margin-top:12px}

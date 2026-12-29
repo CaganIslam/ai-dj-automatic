@@ -4,6 +4,7 @@ import sys
 import numpy as np
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent.parent))
+import agent  # noqa: E402
 import app  # noqa: E402
 import engine  # noqa: E402
 
@@ -152,3 +153,22 @@ def test_beat_offset():
     clicks[:: engine.SR // 2] = 1
     clicks = np.apply_along_axis(lambda c: np.convolve(c, np.exp(-np.arange(800) / 100), "same"), 0, clicks).astype(np.float32)
     assert abs(engine._beat_offset(clicks, np.roll(clicks, int(0.02 * engine.SR), 0)) - 0.02) < 0.004
+
+
+def test_agent_answer_is_limited_to_what_the_app_offered():
+    a, b = song("a"), song("b")
+    found = engine.spots(a, 10, b)
+    out, into = found["exits"][0]["i"], found["entries"][0]["i"]
+    good = agent.check({"song": "b", "out": out, "in": into, "style": "cut", "why": "ok"}, "b", found, ["b", "c"])
+    assert (good["out"], good["in"], good["style"]) == (out, into, "cut")
+    bad = agent.check({"song": "../x", "out": 3, "in": 999, "style": "rm"}, "b", found, ["b", "c"])
+    assert bad["song"] == "b" and bad["out"] is None and bad["style"] is None
+    assert agent.check({"song": "c", "out": out, "in": into}, "b", found, ["b", "c"])["out"] is None
+
+
+def test_agent_brief_is_short_and_complete():
+    a, b = dict(song("a"), bpm=120), dict(song("b"), bpm=118)
+    found = engine.spots(a, 10, b)
+    text = agent.brief(a, 25.0, b, found, [b], {"a": "First", "b": "Second"}, "softer")
+    assert "First, 120 BPM, C major" in text and "The user says: softer" in text and len(text) < 6000
+    assert all(f"\n{x['i']}: " in text for x in found["exits"])

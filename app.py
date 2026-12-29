@@ -19,6 +19,7 @@ import mutagen
 import numpy as np
 import soundfile as sf
 
+import agent
 import engine
 from engine import DATA, ROOT, STEMS, SongError
 
@@ -137,6 +138,28 @@ def api_pair(body):
     return engine.score_pair(songs[body["from"]], int(body["start"]), point("out"), songs[body["to"]], point("in"), bool(body.get("best_only", True)))
 
 
+def api_ask(body):
+    """Let the user's own AI agent choose the next song or the switch."""
+    helper = agent.find()
+    if not helper:
+        raise SongError("no_agent")
+    best_only, a, b, position = bool(body.get("best_only", True)), songs[body["from"]], songs.get(body.get("to")), float(body["position"])
+    ready = {n: s for n, s in list(songs.items()) if n != a["name"]}
+    names = [n for n in engine.rank(a, int(body["start"]), list(ready.values()), best_only) if n not in body.get("played", []) or n == body.get("to")][:20]
+    found = engine.spots(a, int(body["start"]), b, best_only) if b else None
+    if b:  # the answer takes a few seconds, so leave out the exits that will be over
+        keep = [i for i, x in enumerate(found["exits"]) if x["i"] > int(body["clean"]) + 2 and a["bars"][x["i"]]["t"] > position + 25]
+        found = dict(exits=[found["exits"][i] for i in keep], entries=found["entries"], pairs=[found["pairs"][i] for i in keep])
+    titles = {n: s["title"] + (f" by {s['artist']}" if s["artist"] else "") for n, s in list(states.items())}
+    text = agent.brief(a, position, b, found, [ready[n] for n in names], titles, str(body.get("text", "")))
+    try:
+        answer = agent.ask(helper, text, "Turkish" if body.get("lang") == "tr" else "English")
+    except Exception as e:
+        print("The agent did not answer:", e, file=sys.stderr)
+        raise SongError("agent_failed")
+    return dict(agent.check(answer, body.get("to"), found, names), agent=helper[0])
+
+
 def api_switch(body):
     """Prepare the audio of a switch. `first` is the first bar and `after` the first second of the playing song that may still change."""
     a, b, out, into = songs[body["from"]], songs[body["to"]], int(body["out"]), int(body["in"])
@@ -161,7 +184,7 @@ def api_remove(body):
     return {}
 
 
-ACTIONS = {"/api/start": api_start, "/api/rank": api_rank, "/api/spots": api_spots, "/api/pair": api_pair, "/api/switch": api_switch, "/api/remove": api_remove}
+ACTIONS = {"/api/start": api_start, "/api/rank": api_rank, "/api/spots": api_spots, "/api/pair": api_pair, "/api/switch": api_switch, "/api/ask": api_ask, "/api/remove": api_remove}
 PAGES = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/web/style.css": ("style.css", "text/css; charset=utf-8"),
@@ -210,6 +233,8 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/songs":
             fields = ("length", "bars", "segments", "entries", "exits")
             return self.send(200, [dict(s, data={k: songs[n][k] for k in fields} if s["state"] == "ready" else None) for n, s in list(states.items())])
+        if path == "/api/agent":
+            return self.send(200, dict(name=(agent.find() or [None])[0]))
         name = path.removeprefix("/live/").removesuffix(".wav")
         if path == f"/live/{name}.wav" and name in songs:
             return self.send(200, wav(engine.track(songs[name])), "audio/wav", [("Cache-Control", "no-store")])

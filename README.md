@@ -2,7 +2,7 @@
 
 Play a live set without knowing how to DJ. Drop in your songs and start one. While it plays, pick the next song, and the app suggests where to leave this one, where to enter the next one, and how to switch. You choose, press **Confirm**, and the switch happens live, on the beat, without the music stopping.
 
-Everything runs on your Mac. No account, no API key, and your songs never leave the computer.
+Everything runs on your Mac. No account, no API key, and your songs never leave the computer. If you like, your own AI agent can help you choose.
 
 ![The app playing a song, with the next one lined up below it and suggestions for the switch](docs/screenshot.png)
 
@@ -55,6 +55,10 @@ If you do not confirm in time, the song keeps playing and the app suggests the n
 
 The page is in English or Turkish, following your browser. You can switch at the top.
 
+### Ask your own AI agent (optional)
+
+If Claude Code or Codex is installed and signed in on your Mac, a box appears under the strips. Write what you want, for example "make it softer" or "what should come next?". The agent fills in the choices and says why, and you still press **Confirm**. No API key is needed. It uses your own account, about 1,000 to 4,000 tokens per question, and answers in a few seconds.
+
 ## How it works
 
 1. Demucs splits the song into vocals, drums, bass and the rest.
@@ -65,7 +69,7 @@ The page is in English or Turkish, following your browser. You can switch at the
 6. The two songs rarely have the same tempo, so they meet in the middle: over about 8 bars the old song slowly moves to a shared tempo, both play together there, and the new song slowly returns to its own. The pitch does not change. Outside a transition, songs always play at their own speed.
 7. If the tempos are more than 25% apart, the drums of the old song stop at its exit. Its last melody and words are held as a long echo, and the beat of the new song starts under it.
 
-No language model is involved.
+No language model is needed. If you ask your own agent, it gets song titles, times and numbers, never audio.
 
 ## Limits
 

@@ -34,6 +34,8 @@
     <div class="wrap legend"><span><i style="background:var(--chorus)"></i><span data-t="l_chorus"></span></span><span><i style="background:var(--verse)"></i><span data-t="l_verse"></span></span><span><i style="background:var(--instrumental)"></i><span data-t="l_inst"></span></span><span><i style="background:var(--edge)"></i><span data-t="l_edge"></span></span><span id="dragHint" data-t="drag_hint"></span></div>
   </section>
 
+  <form id="ask" class="wrap ask hidden"><label for="wish" id="askLabel"></label><input id="wish" maxlength="300" autocomplete="off"><button id="send"></button><p id="answer" role="status"></p></form>
+
   <section id="choose" class="wrap choose hidden">
     <div><h2 id="askOut"></h2><div id="outs" class="places"></div></div>
     <div><h2 id="askIn"></h2><div id="ins" class="places"></div></div>
