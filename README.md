@@ -60,7 +60,8 @@ The page is in English or Turkish, following your browser. You can switch at the
 3. Possible exits (chorus ends) and entries (chorus starts) move to a nearby bar where the singer pauses, so lines are not cut in half.
 4. Pairs of exit and entry are scored on tempo, key, energy, vocals, and how strong that part of the song is.
 5. When two songs play together, the new one fades in under the last 4 to 8 bars of the old one, without its vocals. Halfway, it takes over the drums, and the bass too if the keys match. Its chorus lands exactly when the old song ends, and the old song fades out over the next bars.
-6. The songs keep their own speed. Only the quieter one of the two is stretched to the beat of the other during the overlap. Songs more than 12% apart in tempo cannot overlap, so they switch with a short echo.
+6. The two songs rarely have the same tempo, so they meet in the middle: over about 8 bars the old song slowly moves to a shared tempo, both play together there, and the new song slowly returns to its own. The pitch does not change. Outside a transition, songs always play at their own speed.
+7. If the tempos are more than 25% apart, the drums of the old song stop at its exit. Its last melody and words are held as a long echo, and the beat of the new song starts under it.
 
 No language model is involved.
 

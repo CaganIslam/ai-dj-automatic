@@ -12,8 +12,8 @@ let songs = {}, order = [], bestOnly = true;
 let mix = [];          // [{name, in, out, style}] bars; out is null for the song that is playing now
 let suggestions = [];  // per next song: up to 3 options
 let next = null;       // name of the song shown on the lower strip
-let picked = null;     // {out, in, overlap, custom}; overlap is [seconds before, after] the switch, or null
-let wanted = "blend";  // "blend" or "cut", used when the songs allow it
+let picked = null;     // {out, in, overlap, custom}; overlap is [seconds before, seconds after the switch, tempos too far apart]
+let wanted = "blend";  // "blend" or "cut", how to leave the current song
 let sounding = null;   // key of the option being played, or "all"
 let request = 0;
 
@@ -76,7 +76,7 @@ async function getSuggestions(keep) {
   draw();
 }
 function showNext(name) { const o = suggestions.find(o => o[0].to === name); if (!o) return; stop(); next = name; picked = pick(o[0]); draw(); }
-const pick = o => ({ out: o.out, in: o.in, overlap: o.overlap }), styleOf = o => o.overlap && wanted === "blend" ? "blend" : "cut";
+const pick = o => ({ out: o.out, in: o.in, overlap: o.overlap }), together = o => wanted === "blend" && o.overlap ? [T.together(Math.round(o.overlap[0] + o.overlap[1]))] : [];
 function accept(o) { stop(); Object.assign(playing(), { out: o.out, style: wanted }); mix.push({ name: next, in: o.in, out: null, style: null }); next = picked = null; return getSuggestions(); }
 const optionsForNext = () => suggestions.find(o => o[0].to === next);
 
@@ -129,19 +129,18 @@ const spot = (word, name, bar, isExit) => [word, el("b", { textContent: clock(ti
 function drawSpots() {
   const a = playing().name; $("nameA").textContent = songs[a].title; $("nameB").textContent = songs[next].title;
   slide($("stripA"), timeOf(a, picked.out)); slide($("stripB"), timeOf(next, picked.in));
-  const [before, after] = styleOf(picked) === "blend" ? picked.overlap : [0, 0]; $("stripB").style.setProperty("--before", before * scale() + "px"); $("stripA").style.setProperty("--after", after * scale() + "px");
+  const [before, after] = wanted === "blend" ? picked.overlap : [0, 0]; $("stripB").style.setProperty("--before", before * scale() + "px"); $("stripA").style.setProperty("--after", after * scale() + "px");
   $("spotA").replaceChildren(...spot(T.end_at, a, picked.out, true)); $("spotB").replaceChildren(...spot(T.start_at, next, picked.in, false));
   for (const [id, name, bar, isExit] of [["stripA", a, picked.out, true], ["stripB", next, picked.in, false]]) Object.assign($(id), { ariaValueMin: 0, ariaValueMax: data(name).bars.length - 1, ariaValueNow: bar, ariaValueText: `${clock(timeOf(name, bar))}, ${spotName(name, bar, isExit)}` });
 }
 const keyOf = o => `${o.out}-${o.in}`, sentence = parts => { const s = parts.join(", "); return s[0].toLocaleUpperCase(lang) + s.slice(1); };
 function drawOptions() {
-  const together = o => styleOf(o) === "blend" ? [T.together(Math.round(o.overlap[0] + o.overlap[1]))] : [];
   const list = optionsForNext().map(o => ({ ...o, why: sentence([...together(o), ...o.reasons.map(r => T.reason[r])]) })), a = playing().name, top = suggestions[0][0].to;
   if (picked.custom) { const clean = Math.min(data(a).bars[picked.out].out_clean, data(next).bars[picked.in].in_clean); list.unshift({ ...pick(picked), custom: true, why: sentence([T.your_spot, ...together(picked), ...(clean < VOCAL_RISK ? [T.reason.vocal_risk] : [])]) }); }
   $("heading").textContent = T.from_to(songs[a].title, songs[next].title);
   $("sub").textContent = suggestions.length > 1 ? (top === next ? T.best_next : T.also_ok(songs[top].title)) : "";
-  const canBlend = !!picked.overlap, blending = styleOf(picked) === "blend"; $("blend").disabled = !canBlend; $("blend").ariaPressed = blending; $("cut").ariaPressed = !blending;
-  $("styleNote").textContent = !canBlend ? T.style_none : blending ? T.style_blend : T.style_cut;
+  const blending = wanted === "blend"; $("blend").ariaPressed = blending; $("cut").ariaPressed = !blending;
+  $("styleNote").textContent = !blending ? T.style_cut : picked.overlap[2] ? T.style_far : T.style_blend;
   $("options").replaceChildren(...list.map(o => {
     const on = sounding === keyOf(o), selected = o.out === picked.out && o.in === picked.in;
     const listen = el("button", { textContent: on ? T.stop : T.listen }), use = el("button", { textContent: T.choose, className: selected ? "primary" : "" });

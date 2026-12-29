@@ -41,7 +41,7 @@ def test_tempo_ratio_allows_double_time():
 
 
 def test_suggest_prefers_similar_songs_and_gives_options():
-    a, same, far = song("a"), song("same"), song("far", bar=2.5, key=(6, 0))
+    a, same, far = song("a"), song("same"), song("far", bar=2.7, key=(6, 0))
     result = engine.suggest(a, 10, [far, same])
     assert [options[0]["to"] for options in result] == ["same", "far"]
     assert "tempo_same" in result[0][0]["reasons"] and "tempo_far" in result[1][0]["reasons"]
@@ -71,8 +71,36 @@ def test_blend_never_covers_most_of_the_old_song():
     assert plan["before"] <= 10
 
 
-def test_blend_needs_similar_tempo():
-    assert engine.plan_blend(song("a"), 10, 40, song("far", bar=2.5), 40) is None
+def test_songs_meet_at_the_middle_tempo():
+    a, b = song("a"), song("b", bar=2.42)
+    plan = engine.plan_blend(a, 10, 40, b, 40)
+    assert not plan["far"] and abs(plan["speed"] - 1.1) < 1e-9
+    old = np.diff(engine.timeline(a, 20.0, 10, 40, 1.0, plan["speed"], plan["lead"])[1])
+    new = np.diff(engine.timeline(b, 40 * 2.42, 40, 70, 1 / plan["speed"])[1])
+    assert np.allclose(old[-plan["lead"] :], 2.2) and np.isclose(new[0], 2.2)  # both at the shared tempo
+    assert np.allclose(old[:14], 2.0) and np.allclose(new[8:], 2.42)  # and at their own elsewhere
+    assert np.abs(np.diff(old) / 2).max() < 0.02 and np.abs(np.diff(new) / 2).max() < 0.02  # no sudden change
+
+
+def test_very_different_tempos_overlap_without_the_old_drums():
+    plan = engine.plan_blend(song("a"), 10, 40, song("far", bar=2.7), 40)
+    assert plan["far"] and plan["speed"] == 1 and 0 < plan["before"] <= 9.5
+    assert engine.plan_blend(song("a"), 10, 40, song("far", bar=2.7), 0)["after"] > 0
+
+
+def test_play_puts_every_bar_in_its_place(monkeypatch):
+    clicks = np.zeros((engine.SR * 30, 2), np.float32)
+    for i in range(0, 30, 2):
+        clicks[i * engine.SR : i * engine.SR + 300] = np.random.default_rng(i).normal(0, 0.3, (300, 1))
+    read = lambda name, stem, t0, t1: np.pad(clicks, ((engine.SR, 0), (0, 0)))[int(round((t0 + 1) * engine.SR)) : int(round((t1 + 1) * engine.SR))]
+    monkeypatch.setattr(engine, "read_stem", read)
+    a = dict(song("a", count=15), gain=1.0)
+    line = engine.timeline(a, 0.0, 0, 12, 1.0, 1.12, 4)
+    y = np.abs(engine.play(a, ["drums"], 0.0, 24.0, line)).mean(1)
+    assert abs(len(y) / engine.SR - line[1][-1]) < 0.001
+    for t in line[1][1:-1]:
+        i = int(t * engine.SR)
+        assert abs(np.argmax(y[i - 2000 : i + 2000] > 0.05) - 2000) < 0.006 * engine.SR
 
 
 def test_blend_without_room_before_the_entry_uses_the_old_songs_ending():

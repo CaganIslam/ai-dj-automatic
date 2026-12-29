@@ -147,7 +147,7 @@ def api_suggest(body):
 
 
 def api_overlap(body):
-    """How long two songs can play together at a spot the user picked. None if they cannot."""
+    """How two songs play together at a spot the user picked: [seconds before, seconds after, tempos too far apart]."""
     a, b = songs[body["from"]], songs[body["to"]]
     return engine.overlap(engine.plan_blend(a, int(body["start"]), int(body["out"]), b, int(body["in"])))
 

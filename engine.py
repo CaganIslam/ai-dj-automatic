@@ -3,6 +3,7 @@ import itertools
 import json
 import pathlib
 import warnings
+from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 import soundfile as sf
@@ -10,7 +11,7 @@ import soundfile as sf
 warnings.filterwarnings("ignore")
 import librosa  # noqa: E402
 import pyloudnorm as pyln  # noqa: E402
-from pedalboard import HighpassFilter, Pedalboard, time_stretch  # noqa: E402
+from pedalboard import HighpassFilter, Pedalboard, Reverb, time_stretch  # noqa: E402
 from pedalboard.io import AudioFile  # noqa: E402
 from scipy.ndimage import minimum_filter1d, uniform_filter1d  # noqa: E402
 
@@ -20,12 +21,14 @@ STEMS = DATA / "demix/htdemucs"
 AUDIO = DATA / "audio"
 
 VERSION = 1  # bump when the analysis output changes
-RENDER_VERSION = 2  # bump when the same choices should sound different
+RENDER_VERSION = 3  # bump when the same choices should sound different
 SR = 44100
 FPS = 100  # frames per second used to track vocals
 MIN_PART, MAX_PART, IDEAL_PART = 20.0, 50.0, 35.0  # length of a "best part" in seconds
 VOCAL_RISK = 0.33  # below this cleanliness we warn that a sung line may be cut
-MAX_STRETCH = 0.12  # songs further apart in tempo cannot be blended, they switch with an echo
+MAX_STRETCH = 0.12  # a direct switch between songs further apart in tempo uses an echo
+MAX_MEET = 1.25  # songs up to this far apart in tempo meet in the middle, others overlap without the old song's drums
+RAMP_BARS = 8  # how gradually a song moves to the shared tempo and back
 TAIL_BARS = 4  # how long the old song lingers after the switch
 NON_MUSIC = ("start", "intro", "outro", "end")
 
@@ -234,7 +237,7 @@ def analyze(name):
 # ---------- suggestions ----------
 def overlap(blend):
     """Seconds both songs are heard before and after the switch, for the page."""
-    return blend and [blend["before"], blend["after"]]
+    return [blend["before"], blend["after"], blend["far"]]
 
 
 def tempo_ratio(a, b):
@@ -258,27 +261,41 @@ def end_bar(song, start, best_only):
     return max(options, key=lambda e: e["score"] - 0.012 * max(0, seconds(e) - MAX_PART))["i"] if options else None
 
 
+def bar_time(song, i):
+    """Time of bar i, which may be a fraction or lie after the last bar."""
+    t = [bar["t"] for bar in song["bars"]]
+    last = len(t) - 1
+    return float(np.interp(i, range(len(t)), t)) if i <= last else t[last] + (i - last) * song["bar"]
+
+
 def plan_blend(a, start, out, b, into):
-    """How two songs can play together around the switch, or None if their tempos are too far apart.
+    """How two songs play together around the switch.
     Normally the new song fades in under the last bars of the old one, so its chorus lands when the old one ends.
-    If the new song has nothing before its entry, the old one keeps playing under its first bars instead."""
-    ratio = tempo_ratio(a, b)
-    if abs(ratio - 1) > MAX_STRETCH:
-        return None
+    Both move gradually to a tempo halfway between them. `speed` is how much longer the old song's bars get.
+    If the new song has nothing before its entry, the old one keeps playing under its first bars instead.
+    If the tempos are too far apart (`far`), the old song's drums stop at its exit and only an echo of its melody stays."""
+    ratio = float(tempo_ratio(a, b))
+    speed = ratio**0.5
     per_bar = a["bar"] * ratio / b["bar"]  # bars of b that fit in one bar of a: 0.5, 1 or 2
     match = keys_match(a["key"], b["key"])
     t = lambda song, i: song["bars"][i]["t"]
-    played = t(a, out) - t(a, start)
-    # bars of the old song after its exit, until it goes quiet or ends
-    tail = len(list(itertools.takewhile(lambda bar: bar["power"] >= 0.1, a["bars"][out : out + 8])))
-    for lead in (8, 4, 2) if match else (4, 2):
-        first = into - round(lead * per_bar)
-        if out - lead > start and first >= 0 and lead * per_bar >= 1 and t(a, out) - t(a, out - lead) <= 0.5 * played:
-            tail = min(tail, TAIL_BARS)
-            return dict(lead=lead, first=first, match=match, tail=tail, before=round(t(a, out) - t(a, out - lead), 2), after=round(tail * a["bar"] * ratio, 2))
-    if tail < 2:
-        return None
-    return dict(lead=0, first=into, match=match, tail=tail, before=0.0, after=round(tail * a["bar"] * ratio, 2))
+    if max(ratio, 1 / ratio) <= MAX_MEET:
+        plan = dict(far=False, match=match, speed=speed, per_bar=per_bar)
+        played = t(a, out) - t(a, start)
+        # bars of the old song after its exit, until it goes quiet or ends
+        tail = len(list(itertools.takewhile(lambda bar: bar["power"] >= 0.1, a["bars"][out : out + 8])))
+        after = lambda bars: round(bars * a["bar"] * speed, 2)
+        for lead in (8, 4, 2) if match else (4, 2):
+            first = into - round(lead * per_bar)
+            seconds = t(a, out) - t(a, out - lead) if out - lead > start else played
+            if first >= 0 and lead * per_bar >= 1 and seconds <= 0.5 * played:
+                tail = min(tail, TAIL_BARS)
+                return dict(plan, lead=lead, first=first, tail=tail, before=round(seconds * speed, 2), after=after(tail))
+        if tail >= 2:
+            return dict(plan, lead=0, first=into, tail=tail, before=0.0, after=after(tail))
+    lead = next((n for n in (4, 2, 1) if into >= n and t(b, into) - t(b, into - n) <= 9.5), 0)
+    before = round(t(b, into) - t(b, into - lead), 2)
+    return dict(far=True, match=match, speed=1.0, per_bar=per_bar, lead=lead, first=into - lead, tail=0, before=before, after=0.0 if lead else 4.0)
 
 
 def score_pair(a, start, out, b, into, best_only):
@@ -287,9 +304,10 @@ def score_pair(a, start, out, b, into, best_only):
     seconds = x["t"] - a["bars"][start]["t"]
     gap = abs(tempo_ratio(a, b) - 1)
     match = keys_match(a["key"], b["key"])
+    blend = plan_blend(a, start, out["i"], b, into["i"])
     change = y["db_after"] - x["db_before"]
     clean = min(x["out_clean"], y["in_clean"])
-    reasons = ["tempo_same" if gap <= 0.02 else "tempo_close" if gap <= 0.08 else "tempo_near" if gap <= MAX_STRETCH else "tempo_far"]
+    reasons = ["tempo_same" if gap <= 0.02 else "tempo_close" if gap <= 0.08 else "tempo_far" if blend["far"] else "tempo_near"]
     if match:
         reasons.append("keys_match")
     reasons.append("energy_same" if abs(change) <= 2 else "energy_up" if change > 0 else "energy_down")
@@ -300,8 +318,7 @@ def score_pair(a, start, out, b, into, best_only):
         0.18 * max(0, 1 - gap / 0.08) + 0.10 * match + 0.13 * max(0, 1 - abs(change) / 8)
         + 0.24 * into["score"] + 0.10 * out["score"] + 0.15 * clean + 0.10 * length_fit
     )
-    blend = plan_blend(a, start, out["i"], b, into["i"])
-    score += 0.12 * (blend is not None)
+    score += 0 if blend["far"] else 0.12 if gap <= 0.12 else 0.08
     return {"score": round(float(score), 3), "from": a["name"], "to": b["name"], "out": out["i"], "in": into["i"], "reasons": reasons,
             "overlap": overlap(blend)}
 
@@ -345,8 +362,72 @@ def stretch(y, seconds):
     """Fit y into exactly this many seconds without changing its pitch."""
     n = int(round(seconds * SR))
     if len(y) != n:
-        y = time_stretch(np.ascontiguousarray(y.T, dtype=np.float32), SR, stretch_factor=len(y) / n).T
+        y = time_stretch(np.ascontiguousarray(y.T, dtype=np.float32), SR, stretch_factor=len(y) / n, use_long_fft_window=False).T  # keeps drum hits sharp
     return np.pad(y, ((0, max(0, n - len(y))), (0, 0)))[:n]
+
+
+def timeline(song, t0, a, b, begin=1.0, finish=1.0, hold=0):
+    """Where each bar from a to b lands in the mix, as (song times, mix times) starting at t0 and 0.
+    begin and finish are how much longer the first and last bars get, the last `hold` bars stay at finish."""
+    end = b if b is not None else len(song["bars"])
+    src = np.array([t0] + [song["bars"][i]["t"] for i in range(a + 1, end)] + [song["bars"][b]["t"] if b is not None else song["length"]])
+    n = len(src) - 1
+    factor = np.ones(n)
+    if begin != 1:
+        r = max(1, min(RAMP_BARS, (n - hold) // 2))
+        factor[:r] = begin ** np.linspace(1, 0, r, endpoint=False)
+    else:
+        r = 0
+    if finish != 1:
+        q = max(0, min(RAMP_BARS, n - hold - r))
+        factor[n - hold - q : n - hold] = finish ** (np.arange(1, q + 1) / (q + 1))
+        factor[n - hold :] = finish
+    return src, np.concatenate([[0], np.cumsum(np.diff(src) * factor)])
+
+
+def at(line, t):
+    """Mix time of song time t. Before the first and after the last bar their speed goes on."""
+    src, dst = line
+    if t < src[0]:
+        return float(dst[0] + (t - src[0]) * (dst[1] - dst[0]) / (src[1] - src[0]))
+    if t > src[-1]:
+        return float(dst[-1] + (t - src[-1]) * (dst[-1] - dst[-2]) / (src[-1] - src[-2]))
+    return float(np.interp(t, src, dst))
+
+
+def play(song, stems, t0, t1, line):
+    """These stems of a song from t0 to t1 at its own volume, with every bar where the timeline puts it.
+    Bars at normal speed are copied. The others are stretched one by one, so the beat cannot drift."""
+    pad, early = 0.01, 0.015  # pieces are joined just before the bar line, to leave the first beat intact
+    cuts = [t0] + [s - early for s in line[0] if t0 + 0.1 < s - early < t1 - 0.1] + [t1]
+    pieces = []
+    for s0, s1 in zip(cuts, cuts[1:]):
+        same = abs(at(line, s1) - at(line, s0) - (s1 - s0)) < 5e-4
+        if same and pieces and pieces[-1][2]:
+            pieces[-1] = (pieces[-1][0], s1, True)
+        else:
+            pieces.append((s0, s1, same))
+    x = sum(read_stem(song["name"], s, t0 - pad, t1 + pad) for s in stems) * song["gain"]
+    base = at(line, t0)
+    p = int(pad * SR)
+
+    def render(piece):
+        s0, s1, same = piece
+        y = x[int(round((s0 - t0) * SR)) : int(round((s1 - t0 + 2 * pad) * SR))]
+        return y if same else stretch(y, at(line, s1) - at(line, s0) + 2 * pad)
+
+    out = np.zeros((int(round((at(line, t1) - base) * SR)) + 2 * p + 2, 2), np.float32)
+    with ThreadPoolExecutor(6) as pool:
+        for (s0, s1, _), y in zip(pieces, pool.map(render, pieces)):
+            y = y.copy()
+            if s0 > t0:
+                y[: 2 * p] *= np.linspace(0, 1, 2 * p, dtype=np.float32)[:, None]
+            if s1 < t1:
+                y[-2 * p :] *= np.linspace(1, 0, 2 * p, dtype=np.float32)[:, None]
+            i = int(round((at(line, s0) - base) * SR))
+            y = y[: len(out) - i]
+            out[i : i + len(y)] += y
+    return out[p : p + int(round((at(line, t1) - base) * SR))]
 
 
 def high_pass(y, hz):
@@ -375,16 +456,19 @@ def _boost(y, target_db, most=8.0):
     return 10 ** (min(most, max(0.0, target_db - level_db(y))) / 20)
 
 
-def _lead_drums(b, blend, into):
-    """Drums to play under the old song: the bars before the entry, or the entry's own bars if those are livelier."""
-    t = lambda i: b["bars"][i]["t"]
-    before = read_stem(b["name"], "drums", t(blend["first"]), t(into))
-    end = 2 * into - blend["first"]
-    if end < len(b["bars"]):
-        after = read_stem(b["name"], "drums", t(into), t(end))
-        if level_db(after) > level_db(before) + 6:
-            return after
-    return before
+def _lead_in(b, blend, into, when):
+    """The new song before its entry, without vocals. when: mix time of each of these bars, starting at 0.
+    Uses the drums of the entry's own bars if the bars before it are much quieter."""
+    first, n = blend["first"], len(when) - 1
+    line = lambda i: (np.array([b["bars"][k]["t"] for k in range(i, i + n + 1)]), when)
+    get = lambda stem, i: play(b, [stem], line(i)[0][0], line(i)[0][-1], line(i))
+    drums, bass, other = (get(stem, first) for stem in ("drums", "bass", "other"))
+    if into + n < len(b["bars"]):
+        t = line(into)[0]
+        if level_db(read_stem(b["name"], "drums", t[0], t[-1]) * b["gain"]) > level_db(drums) + 6:
+            drums = get("drums", into)
+    size = int(round(when[-1] * SR))
+    return [np.pad(y, ((0, max(0, size - len(y))), (0, 0)))[:size] for y in (drums, bass, other)]
 
 
 def _beat_offset(x, y, reach=0.05):
@@ -400,43 +484,72 @@ def _beat_offset(x, y, reach=0.05):
     return (best - k) * hop / SR if scores[best] > 0.15 and 0 < best < 2 * k else 0.0
 
 
-def _overlap(a, b, blend, into, body, t1):
+def _overlap(a, b, blend, out, into, line, body):
     """Mix the last bars of the old song with the new one coming in underneath, without its vocals.
     Halfway the new song takes over the drums, and the bass too if the keys match.
     Changes the end of `body` in place. Returns (lead-in of the new song, seconds it is behind the beat)."""
-    seconds = blend["before"]
-    n = int(round(seconds * SR))
-    old = {s: read_stem(a["name"], s, t1 - seconds, t1)[:n] * a["gain"] for s in ("drums", "bass", "other")}
-    new_drums = stretch(_lead_drums(b, blend, into), seconds) * b["gain"]
-    late = _beat_offset(old["drums"], new_drums)
-    new_drums *= _boost(new_drums[n // 2 :], level_db(old["drums"][n // 2 :]))
+    lead, t0, t1 = blend["lead"], bar_time(a, out - blend["lead"]), bar_time(a, out)
+    bars = np.arange(into - blend["first"] + 1) / blend["per_bar"]
+    when = np.array([at(line, bar_time(a, out - lead + k)) for k in bars]) - at(line, t0)
+    new_drums, bass, other = _lead_in(b, blend, into, when)
+    n = len(new_drums)
+    old = [np.pad(y, ((0, max(0, n - len(y))), (0, 0)))[:n] for y in (play(a, [s], t0, t1, line) for s in ("drums", "bass", "other"))]
+    old_drums, old_bass, old_other = old
+    late = _beat_offset(old_drums, new_drums)
+    new_drums = new_drums * _boost(new_drums[n // 2 :], level_db(old_drums[n // 2 :]))
     first, second = curve(n, (0, 1), (0.49, 1), (0.51, 0), (1, 0)), curve(n, (0, 0), (0.49, 0), (0.51, 1), (1, 1))
-    y = high_pass(new_drums, 150) * first * curve(n, (0, 0.35), (0.5, 1), (1, 1)) + new_drums * second
-    old_drums = old["drums"] * first + high_pass(old["drums"], 400) * second * 0.35
-    old_bass, old_other = old["bass"], old["other"] * curve(n, (0, 1), (0.5, 1), (1, 0.8))
+    rise = curve(n, (0, 0.35), (0.5, 1), (1, 1))
+    if level_db(new_drums[n // 2 :]) > level_db(old_drums[n // 2 :]) - 6:
+        y = high_pass(new_drums, 150) * first * rise + new_drums * second
+        old_drums = old_drums * first + high_pass(old_drums, 400) * second * 0.35
+    else:  # the new song has hardly any drums here, so the old one keeps the beat until the switch
+        y = high_pass(new_drums, 150) * rise
     if blend["match"]:
-        t0 = b["bars"][blend["first"]]["t"], b["bars"][into]["t"]
-        bass, other = (stretch(read_stem(b["name"], s, *t0), seconds) * b["gain"] for s in ("bass", "other"))
-        other *= _boost(other, level_db(old["other"]) - 2, 6.0)
+        other = other * _boost(other, level_db(old_other) - 2, 6.0)
         y = y + other * curve(n, (0, 0.3), (0.5, 0.8), (1, 1)) + bass * second
-        if level_db(bass[n // 2 :]) > level_db(old["bass"][n // 2 :]) - 12:  # only hand over the bass if there is one
+        if level_db(bass[n // 2 :]) > level_db(old_bass[n // 2 :]) - 12:  # only hand over the bass if there is one
             old_bass = old_bass * first
         old_other = old_other * curve(n, (0, 1), (0.5, 0.9), (1, 0.7))
-    body[-n:] = old_drums + old_bass + old_other
-    return y, late
+    else:
+        old_other = old_other * curve(n, (0, 1), (0.5, 1), (1, 0.8))
+    rest = old_drums + old_bass + old_other
+    lift = _boost((rest + y)[n // 2 :], level_db(body[-n:][n // 2 :]), 5.0)  # do not get quieter just before the switch
+    lift = curve(n, (0, 1), (0.4, 1), (0.6, lift), (1, lift))
+    body[-n:] = rest * lift
+    return y * lift, late
 
 
-def _blend_tail(a, b, t1, blend):
-    """The old song after the switch: beat-matched to the new one, no vocals, fading away."""
-    bars = blend["tail"]
-    if not bars:
+def _blend_tail(a, b, blend, out, into, line):
+    """The old song after the switch: on the beat of the new one, no vocals, fading away. line: timeline of the new song."""
+    if not blend["tail"]:
         return np.zeros((0, 2), np.float32)
-    end = t1 + bars * a["bar"]
-    y = read_stem(a["name"], "drums", t1, end)
-    if blend["match"]:
-        y = y + read_stem(a["name"], "other", t1, end)
-    y = high_pass(stretch(y, bars * a["bar"] * float(tempo_ratio(a, b))), 150)
-    return fade(y * curve(len(y), (0, 0.75), (0.5, 0.55), (1, 0)) * a["gain"], 0.004, 0.02)
+    bars = range(blend["tail"] + 1)
+    src = np.array([bar_time(a, out + k) for k in bars])
+    when = np.array([at(line, bar_time(b, into + k * blend["per_bar"])) for k in bars])
+    y = high_pass(play(a, ["drums", "other"] if blend["match"] else ["drums"], src[0], src[-1], (src, when - when[0])), 150)
+    return fade(y * curve(len(y), (0, 0.75), (0.5, 0.55), (1, 0)), 0.004, 0.02)
+
+
+def _echo(a, t1, seconds):
+    """The last melody and words of the old song, held as a long echo without a beat."""
+    x = (read_stem(a["name"], "vocals", t1 - 2 * a["bar"], t1) + read_stem(a["name"], "other", t1 - 2 * a["bar"], t1)) * a["gain"]
+    n = int(round(seconds * SR))
+    y = Reverb(room_size=0.97, damping=0.3, wet_level=1.0, dry_level=0.0)(np.pad(x, ((0, n), (0, 0))).T.copy(), SR).T[len(x) :]
+    y = high_pass(y, 200)
+    level = np.sqrt(uniform_filter1d((y**2).mean(1), SR // 3))
+    even = 10 ** (level_db(x) / 20) / np.maximum(level, level.max() * 1e-3 + 1e-9)  # keep it from dying out too soon
+    return fade(y * even.astype(np.float32)[:, None] * curve(n, (0, 0.8), (0.5, 0.5), (1, 0)), 0.02, 0.02)
+
+
+def _enter_alone(b, blend, into):
+    """The new song's bars before its entry, at its own speed, under the echo of the old one."""
+    t = np.array([b["bars"][k]["t"] for k in range(blend["first"], into + 1)])
+    drums, bass, other = _lead_in(b, blend, into, t - t[0])
+    n = len(drums)
+    entry = lambda read: level_db(read(t[-1], 2 * t[-1] - t[0]) * b["gain"])
+    y = drums * _boost(drums, entry(lambda *span: read_stem(b["name"], "drums", *span)) - 1) * curve(n, (0, 0.6), (0.3, 1), (1, 1)) + bass * curve(n, (0, 0), (0.25, 0), (0.35, 1), (1, 1))
+    y = y + other * (curve(n, (0, 0.2), (0.5, 0.8), (1, 1)) if blend["match"] else curve(n, (0, 0), (0.25, 0), (0.6, 0.8), (1, 1)))
+    return y * _boost(y, entry(lambda *span: read_instruments(b["name"], *span)) - 3)
 
 
 def _cut_tail(a, b, t1, last_part):
@@ -453,47 +566,60 @@ def _cut_tail(a, b, t1, last_part):
 
 def render_mix(items, preview=False):
     """items: [(song, entry bar, exit bar or None, "blend" or "cut")], the style is for leaving that song.
-    Songs keep their own speed. Only the quieter song of an overlap is stretched to the other one's beat.
+    Songs keep their own speed, except around a blend, where both move gradually to a tempo in the middle.
     preview renders just the surroundings of the first switch. Returns (audio, start time of each song)."""
     blends = [plan_blend(x[0], x[1], x[2], y[0], y[1]) if x[3] == "blend" else None for x, y in zip(items, items[1:])] + [None]
     parts = []
     for k, (song, a, b, _) in enumerate(items):
         first, last = song["bars"][a], song["bars"][b] if b is not None else None
-        t0, t1 = (first["t"] if a else 0.0), (last["t"] if last else song["length"])
-        v0, v1 = (first["in_at"] if a else 0.0), (last["out_at"] if last else t1)
+        t0, t1 = (first["t"] if a or k else 0.0), (last["t"] if last else song["length"])
+        v0, v1 = (first["in_at"] if a or k else 0.0), (last["out_at"] if last else t1)
+        before, after = blends[k - 1] if k else None, blends[k]
+        line = timeline(song, t0, a, b, 1 / before["speed"] if before else 1.0, after["speed"] if after else 1.0,
+                        after["lead"] if after and not after["far"] else 0)
         if preview:
             room = blends[0] or dict(before=0, after=0)
             if k == 0 and t1 - room["before"] - 7 > t0:
                 t0 = v0 = t1 - room["before"] - 7
             if k == 1 and t0 + room["after"] + 8 < t1:
                 t1 = v1 = t0 + room["after"] + 8
-        parts.append((song, t0, t1, v0, v1))
+        parts.append((song, t0, t1, v0, v1, line))
 
-    out = np.zeros((int((sum(p[2] - p[1] for p in parts) + 40) * SR), 2), np.float32)
+    out = np.zeros((int((sum(at(p[5], p[2]) - at(p[5], p[1]) + 10 for p in parts) + 40) * SR), 2), np.float32)
 
-    def add(y, at):
-        y, at = y[max(0, -at) :], max(0, at)
-        out[at : at + len(y)] += y[: len(out) - at]
+    def add(y, i):
+        y, i = y[max(0, -i) :], max(0, i)
+        out[i : i + len(y)] += y[: len(out) - i]
 
     cursor, starts = 0, []
-    for k, (song, t0, t1, v0, v1) in enumerate(parts):
-        body = read_instruments(song["name"], t0, t1) * song["gain"]
-        blend = blends[k]
-        if k and blends[k - 1] and not blends[k - 1]["lead"]:  # the old song still plays: come in gently
-            n = min(len(body), int(blends[k - 1]["after"] * SR))
+    for k, (song, t0, t1, v0, v1, line) in enumerate(parts):
+        body = play(song, ["drums", "bass", "other"], t0, t1, line)
+        before, blend = blends[k - 1] if k else None, blends[k]
+        if before and not before["lead"]:  # the old song still plays: come in gently
+            n = min(len(body), int(before["after"] * SR))
             body[:n] *= curve(n, (0, 0.5), (0.5, 1), (1, 1))
         late = 0.0
-        if blend and blend["lead"]:
-            lead, late = _overlap(song, parts[k + 1][0], blend, items[k + 1][1], body, t1)
+        if blend and blend["lead"] and not blend["far"]:
+            lead, late = _overlap(song, parts[k + 1][0], blend, items[k][2], items[k + 1][1], line, body)
         add(fade(body), cursor)
         starts.append(round(cursor / SR, 2))
         # vocals enter and leave in their own pauses, slightly off the bar line if needed
-        add(fade(read_stem(song["name"], "vocals", v0, v1) * song["gain"], 0.02, 0.03), cursor + int(round((v0 - t0) * SR)))
+        add(fade(play(song, ["vocals"], v0, v1, line), 0.02, 0.03), cursor + int(round((at(line, v0) - at(line, t0)) * SR)))
         cursor += len(body)
-        if k + 1 < len(parts):
-            new = parts[k + 1][0]
-            add(_blend_tail(song, new, t1, blend) if blend else _cut_tail(song, new, t1, body), cursor)
-            if blend and blend["lead"]:
+        if k + 1 == len(parts):
+            break
+        new, new_line = parts[k + 1][0], parts[k + 1][5]
+        if not blend:
+            add(_cut_tail(song, new, t1, body), cursor)
+        elif blend["far"]:
+            add(_echo(song, t1, (blend["before"] or blend["after"]) * (1 if blend["match"] else 0.6)), cursor)  # shorter if the keys clash
+            if blend["lead"]:
+                lead = _enter_alone(new, blend, items[k + 1][1])
+                add(fade(lead), cursor)
+                cursor += len(lead)
+        else:
+            add(_blend_tail(song, new, blend, items[k][2], items[k + 1][1], new_line), cursor)
+            if blend["lead"]:
                 cursor -= int(round(late * SR))  # nudge the new song onto the beat
                 add(fade(lead, 0.02, 0.006), cursor - len(lead))
     return limit(fade(out[:cursor], 0.02, 1.0 if preview else 2.5)), starts
