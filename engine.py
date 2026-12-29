@@ -18,6 +18,7 @@ from scipy.ndimage import minimum_filter1d, uniform_filter1d  # noqa: E402
 ROOT = pathlib.Path(__file__).parent
 DATA = ROOT / "data"
 STEMS = DATA / "demix/htdemucs"
+ALL_WAYS = (DATA / "all-ways").exists()  # create this file to also get the other ways to switch
 
 VERSION = 1  # bump when the analysis output changes
 SR = 44100
@@ -31,9 +32,13 @@ RAMP_BARS = 8  # how gradually a song moves to the shared tempo and back
 TAIL_BARS = 4  # how long the old song lingers after the switch
 SUNG = 0.12  # vocals louder than this part of the loudest singing count as singing
 JOIN = 0.012  # seconds before a bar line where a new part comes in, to leave its first hit intact
-SING_BARS = (8, 4)  # bars that one song sings over the beat of the other
+SING_BARS = (8, 4)  # bars that the old song sings over the beat of the new one
+HANDOVER = ((8, 8), (8, 4), (4, 4))  # bars that the new song sings over the old music, and bars in which the music then changes
+MAX_HANDOVER_SECONDS = 36.0
+KEY_SHIFT = 2  # half steps the old music may move to fit the new voice
+MUSIC_STRETCH = 1.35  # how far the old music may be stretched to follow a voice, enough for any two tempos
 MAX_SING_SECONDS = 17.0
-VOICE_FASTER, VOICE_SLOWER = 1.06, 0.94  # how far a voice can be sped up or slowed down while it is in front
+VOICE_FASTER, VOICE_SLOWER = 0.95, 1.05  # how much shorter or longer the bars of a voice may get while it is in front
 VOICE_OVER_BEAT = 1.0  # decibels a voice sits above the beat of the other song at least
 NON_MUSIC = ("start", "intro", "outro", "end")
 
@@ -268,17 +273,19 @@ _activity = {}
 
 
 def activity(song):
-    """How much of each bar is sung (0-1) and how loud its drums are (decibels). Read once per song and kept in memory."""
+    """How much of each bar is sung (0-1), and how loud its drums and all of it are (decibels). Read once per song and kept in memory."""
     key = (song["name"], song["length"])
     if key not in _activity:
         voice = singing(read_stem(song["name"], "vocals"))
         drums = read_stem(song["name"], "drums").mean(1)
+        full = drums + sum(read_stem(song["name"], s).mean(1) for s in ("bass", "other", "vocals"))
         t = [bar["t"] for bar in song["bars"]] + [song["length"]]
         spans = list(zip(t, t[1:]))
         _activity[key] = dict(
             voice=voice,
             sung=np.array([float((voice[int(x * FPS) : max(int(x * FPS) + 1, int(y * FPS))] > SUNG).mean()) for x, y in spans]),
-            drums=np.array([level_db(drums[int(x * SR) : int(y * SR)]) for x, y in spans]))
+            drums=np.array([level_db(drums[int(x * SR) : int(y * SR)]) for x, y in spans]),
+            loud=np.array([level_db(full[int(x * SR) : int(y * SR)]) for x, y in spans]))
     return _activity[key]
 
 
@@ -286,6 +293,29 @@ def _steady(song, i, n, below=6.0):
     """Whether bars i to i + n have a beat all the way: drums close to the loud half of the song."""
     drums = activity(song)["drums"]
     return i >= 0 and i + n < len(drums) and drums[i : i + n].min() > np.percentile(drums, 70) - below
+
+
+def _hole(song, i, n):
+    """Decibels by which the quietest of these bars drops out of the song, beyond what is normal."""
+    loud = activity(song)["loud"]
+    return max(0.0, float(np.median(loud) - loud[i : i + n].min()) - 4) if len(loud[i : i + n]) else 0.0
+
+
+def _cut_words(a, b, out, into):
+    """Seconds of singing that are lost if a ends and b starts here: a line of a that is not over yet, a line of b
+    that has already begun, or lines of both that would be sung at the same time."""
+    x, y = a["bars"][out], b["bars"][into]
+    sung = lambda song, t0, t1: activity(song)["voice"][int(max(0, t0) * FPS) : int(max(0, t1) * FPS)] > SUNG
+    run = lambda v: (len(v) if v.all() else int(np.argmin(v))) / FPS  # how long the singing goes on without a pause
+    lost = 0.0
+    if x["out_clean"] < VOCAL_RISK:
+        lost += run(sung(a, x["out_at"], x["out_at"] + 2))
+    if y["in_clean"] < VOCAL_RISK:
+        lost += run(sung(b, y["in_at"] - 2, y["in_at"])[::-1])
+    both = x["out_at"] - x["t"] + y["t"] - y["in_at"]
+    if both > 0:
+        lost += float(min(sung(a, x["out_at"] - both, x["out_at"]).sum(), sung(b, y["in_at"], y["in_at"] + both).sum())) / FPS
+    return lost
 
 
 def _pair(a, b):
@@ -328,21 +358,37 @@ def plan_echo(a, start, out, b, into):
     return dict(_pair(a, b)[0], style="echo", far=True, speed=1.0, lead=lead, first=into - lead, before=before, after=0.0 if lead else 4.0)
 
 
+def _key_shift(a, b):
+    """Half steps that song a's music has to move to fit song b, the fewest first. None if it would be too many."""
+    steps = sorted(range(-KEY_SHIFT, KEY_SHIFT + 1), key=abs)
+    return next((k for k in steps if keys_match(((a["key"][0] + k) % 12, a["key"][1]), b["key"])), None)
+
+
+def _more_music(a, out, n):
+    """n bars of the old song's music to go on with after its exit, as (first bar, bars until it repeats).
+    The song simply plays on. If its beat stops there, the bars around the exit are repeated."""
+    return next(((i, size) for i, size in ((out, n), (out, 8), (out - 8, 8), (out, 4), (out - 4, 4)) if _steady(a, i, size)), None)
+
+
 def plan_vocals(a, start, out, b, into):
-    """The old song stops singing but its beat goes on. The new song sings over it, and `over` bars later its own beat drops.
-    `source` is where those bars of the old beat come from: right after the exit, or the last bars again if the beat stops there.
-    None if it does not work: tempos too far apart, no singing at the entry, or no beat to sing over."""
+    """The old song stops singing but its music goes on, and the new song sings over it for `alone` bars.
+    Then its drums, bass and melody take over little by little, until after `over` bars only the new song is left.
+    The voice stays close to its own speed, the old music does most of the stretching and moves by `shift` half steps.
+    None if it does not work: tempos too far apart, no singing at the entry, or no music to sing over."""
     plan, _ = _pair(a, b)
-    if not VOICE_SLOWER <= plan["speed"] <= VOICE_FASTER or out - start < 3:
+    ratio = plan["speed"] ** 2
+    voice = min(VOICE_SLOWER, max(VOICE_FASTER, ratio**-0.5))
+    speed = ratio * voice
+    if max(speed, 1 / speed) > MUSIC_STRETCH or out - start < 3:
         return None
     sung = activity(b)["sung"]
-    for over in SING_BARS if plan["match"] else SING_BARS[1:]:
-        n, seconds = round(over * plan["per_bar"]), over * a["bar"] * plan["speed"]
-        if n < 2 or seconds > MAX_SING_SECONDS or into + n + 4 >= len(b["bars"]):
+    for alone, change in HANDOVER:
+        over, n, half = alone + change, round(alone * plan["per_bar"]), round(change / 2 * plan["per_bar"])
+        seconds, music = over * a["bar"] * speed, _more_music(a, out, over)
+        if n < 2 or not music or seconds > MAX_HANDOVER_SECONDS or into + n + 2 * half + 4 >= len(b["bars"]):
             continue
-        source = next((i for i in (out, out - over) if _steady(a, i, over)), None)
-        if source is not None and sung[into] >= 0.3 and sung[into : into + n].mean() >= 0.5 and _steady(b, into + n, min(n, 4), 8.0):
-            return dict(plan, style="vocals", over=over, source=source, after=round(seconds, 2))
+        if sung[into] >= 0.3 and sung[into : into + n].mean() >= 0.45 and _steady(b, into + n + half, half + 2, 8.0):
+            return dict(plan, style="vocals", speed=speed, voice=voice, alone=alone, over=over, source=music[0], size=music[1], shift=_key_shift(a, b), after=round(seconds, 2))
     return None
 
 
@@ -350,7 +396,7 @@ def plan_beat(a, start, out, b, into):
     """The old song sings its last lines over the new song's beat. The new song starts to sing when the old one is done.
     None if it does not work: tempos too far apart, no singing at the exit, or no beat to put under it."""
     plan, _ = _pair(a, b)
-    if not VOICE_SLOWER <= 1 / plan["speed"] <= VOICE_FASTER:
+    if not VOICE_FASTER <= plan["speed"] <= VOICE_SLOWER:
         return None
     sung = activity(a)["sung"]
     for lead in SING_BARS:
@@ -387,7 +433,7 @@ def score_pair(a, start, out, b, into, best_only):
         + 0.24 * into["score"] + 0.10 * out["score"] + 0.15 * clean + 0.10 * length_fit
     )
     styles = _styles(a, start, out["i"], b, into["i"], blend, gap, reasons)
-    score = fit + (0 if blend["far"] else 0.12 if gap <= 0.12 else 0.08) + 0.05 * any(s["style"] == "vocals" for s in styles)
+    score = fit + (0 if blend["far"] else 0.12 if gap <= 0.12 else 0.08) + 0.15 * any(s["style"] == "vocals" for s in styles) - 2 * (not styles)
     return dict(score=round(float(score), 3), reasons=reasons, together=round(blend["before"] + blend["after"]), far=blend["far"],
                 before=blend["before"], after=blend["after"], styles=styles)
 
@@ -401,18 +447,23 @@ def _styles(a, start, out, b, into, blend, gap, reasons):
             continue
         why = list(reasons)
         if style in ("vocals", "beat"):
-            sung = activity(b)["sung"][into : into + round(plan["over"] * plan["per_bar"])] if style == "vocals" else activity(a)["sung"][out - plan["lead"] : out]
-            score = 0.62 + 0.2 * float(sung.mean()) + 0.12 * plan["match"] - 1.2 * max(0, gap - 0.04) - 0.05 * (style == "beat")
+            if style == "vocals":  # the best way whenever it works
+                sung = activity(b)["sung"][into : into + round(plan["alone"] * plan["per_bar"])]
+                score = 0.8 + 0.1 * float(sung.mean()) - (0.3 if gap <= 0.18 else 1.2) * max(0, gap - 0.04) - 0.02 * abs(plan["shift"] or 0)
+            else:
+                sung = activity(a)["sung"][out - plan["lead"] : out]
+                score = 0.57 + 0.2 * float(sung.mean()) + 0.12 * plan["match"] - 1.2 * max(0, gap - 0.04)
             if not plan["match"]:
-                why.insert(1, "drums_only")
+                why.insert(1, "keys_moved" if plan.get("shift") else "drums_only")
         elif style == "blend":
             score = 0.7 + 0.06 * plan["match"] - 0.5 * max(0, gap - 0.04) - 0.1 * (not plan["lead"])
         else:
             score = 0.5
-        found.append(dict(style=style, score=round(score, 3), together=round(plan["before"] + plan["after"]), before=plan["before"], after=plan["after"], reasons=why))
+        skip = round((plan["alone"] + plan["over"]) / 2 * plan["per_bar"]) if style == "vocals" else 0  # bars until its own beat counts
+        found.append(dict(style=style, skip=skip, score=round(score, 3), together=round(plan["before"] + plan["after"]), before=plan["before"], after=plan["after"], reasons=why))
     clean = min(a["bars"][out]["out_clean"], b["bars"][into]["in_clean"])
-    found.append(dict(style="cut", score=round(0.3 + 0.2 * clean, 3), together=0, before=0.0, after=0.0, reasons=list(reasons)))
-    return sorted(found, key=lambda s: -s["score"])
+    found.append(dict(style="cut", skip=0, score=round(0.3 + 0.2 * clean, 3), together=0, before=0.0, after=0.0, reasons=list(reasons)))
+    return sorted((s for s in found if ALL_WAYS or s["style"] == "vocals"), key=lambda s: -s["score"])
 
 
 def spots(a, start, b, best_only=True):
@@ -434,7 +485,8 @@ def spots(a, start, b, best_only=True):
     def rate(x, e):
         pair = score_pair(a, start, x, b, e, best_only)
         seconds, left = at(a, x["i"]) - at(a, start), max((at(b, k["i"]) for k in b["exits"]), default=0) - at(b, e["i"])
-        pair["score"] = round(pair["score"] - 0.5 * (seconds < (MIN_PART if best_only else 45)) - 0.3 * (left < MIN_PART) - 0.4 * max(0, 1 - left / TIME_TO_CHOOSE)
+        quiet = _hole(b, e["i"] + (pair["styles"][0]["skip"] if pair["styles"] else 0), 12)
+        pair["score"] = round(pair["score"] - min(0.3, 0.6 * _cut_words(a, b, x["i"], e["i"])) - min(0.3, 0.04 * quiet) - 0.5 * (seconds < (MIN_PART if best_only else 45)) - 0.3 * (left < MIN_PART) - 0.4 * max(0, 1 - left / TIME_TO_CHOOSE)
                               - (0.15 * (not e["main"]) if best_only else 0.3 * (at(b, e["i"]) > 0.6 * b["length"])), 3)
         return pair
 
@@ -675,28 +727,60 @@ def _open_middle(y):
     return Pedalboard([PeakFilter(3000, -2.0, 0.5), PeakFilter(300, -1.5, 0.7)])(np.ascontiguousarray(y.T, dtype=np.float32), SR).T
 
 
-def _beat_goes_on(a, b, plan, into, line, voice, loud):
-    """The old song's beat after its exit, on the grid of the new song, for the new song to sing over.
-    With clashing keys only its drums stay, and the new song brings its own melody without the low end.
-    Returns (audio from JOIN before the exit on, seconds the new song is behind this beat, volume factor for the voice)."""
-    over = range(plan["over"] + 1)
-    src = np.array([bar_time(a, plan["source"] + k) for k in over])
-    when = np.array([at(line, bar_time(b, into + k * plan["per_bar"])) for k in over])
-    get = lambda *stems: play(a, stems, src[0] - JOIN, src[-1], (src, when - when[0]))
-    drums = get("drums")
-    n = len(drums)
-    drop = bar_time(b, into + plan["over"] * plan["per_bar"])
-    own = lambda stem: _fit(play(b, [stem], b["bars"][into]["t"] - JOIN, drop, line), n)
-    late = _beat_offset(drums, own("drums"))
-    if plan["match"]:
-        y = drums + get("bass") + _open_middle(get("other"))
+def _move_key(y, steps):
+    """Move music by this many half steps. Its length stays the same."""
+    if not steps:
+        return y
+    moved = time_stretch(np.ascontiguousarray(y.T, dtype=np.float32), SR, stretch_factor=1.0, pitch_shift_in_semitones=steps)
+    return _fit(moved.T, len(y))
+
+
+def _music_goes_on(a, b, plan, into, line, voice, loud):
+    """The old song's music after its exit, on the grid of the new song: whole at first, then handed over.
+    First the new hi-hats and melody come in quietly, halfway drums and bass change over, and the rest of the old song fades away.
+    If the keys cannot be matched, only the old drums stay and the new song brings its own melody without the low end.
+    Returns (old music, new music, seconds the new song is behind this beat, volume factor for the voice).
+    Both begin JOIN before the exit, and the new music ends at its own volume."""
+    when = np.array([at(line, bar_time(b, into + k * plan["per_bar"])) for k in range(plan["over"] + 1)]) + JOIN
+    when -= at(line, bar_time(b, into))
+    n, spot = int(round(when[-1] * SR)), lambda k: float(when[k] / when[-1])
+
+    def old(stem):
+        y = np.zeros((n, 2), np.float32)
+        for k in range(0, plan["over"], plan["size"]):
+            stop = min(k + plan["size"], plan["over"])
+            src = np.array([bar_time(a, plan["source"] + j) for j in range(stop - k + 1)])
+            part = fade(play(a, [stem], src[0] - JOIN, src[-1], (src, when[k : stop + 1] - when[k])), JOIN, JOIN)
+            i = int(round((when[k] - JOIN) * SR))
+            y[i : i + len(part)] += part[: n - i]
+        return y
+
+    def new(stem):
+        return _fit(play(b, [stem], b["bars"][into]["t"] - JOIN, bar_time(b, into + plan["over"] * plan["per_bar"]), line), n)
+
+    with ThreadPoolExecutor(3) as pool:
+        (drums, bass, other), (new_drums, new_bass, new_other) = (list(pool.map(f, ("drums", "bass", "other"))) for f in (old, new))
+        if plan["shift"]:
+            bass, other = pool.map(lambda y: _move_key(y, plan["shift"]), (bass, other))
+    late = _beat_offset(drums, new_drums)
+    begin, middle = spot(plan["alone"]), spot((plan["alone"] + plan["over"]) // 2)
+    before, from_begin = middle - JOIN / when[-1], int(begin * n)
+    leaves, comes = curve(n, (0, 1), (before, 1), (middle, 0), (1, 0)), curve(n, (0, 0), (before, 0), (middle, 1), (1, 1))
+    if plan["shift"] is None:
+        bass, other = bass * 0, other * 0
+        early = high_pass(new_other, 200) * curve(n, (0, 0.7), (begin, 0.7), (1, 0))
     else:
-        y = drums + 0.7 * high_pass(own("other"), 200)
-    volume, voice_volume = _balance(y, voice, loud)
-    y = y * curve(n, (0, 1), (0.06, volume), (1, volume))
-    beat = max(1, int(a["bar"] / 4 * SR))  # hold the breath for the last beat, then the drop
-    y[-beat:] = high_pass(y[-2 * beat :], 300)[-beat:] * curve(beat, (0, 0.8), (1, 0.3))
-    return y, late, voice_volume
+        early, other = 0, _open_middle(other)
+    if level_db(new_bass[int(middle * n) :]) > level_db(bass[int(middle * n) :]) - 12:
+        bass = bass * leaves
+    else:  # the new song has hardly any bass here, so the old one lets go slowly
+        bass = bass * curve(n, (0, 1), (begin, 1), (1, 0))
+    music = drums * leaves + high_pass(drums, 300) * curve(n, (0, 0), (before, 0), (middle, 0.7), (1, 0)) + bass
+    music = music + other * curve(n, (0, 1), (begin, 1), (middle, 0.75), (1, 0))
+    fresh = high_pass(new_drums, 300) * curve(n, (0, 0), (begin, 0), (before, 0.7), (middle, 0), (1, 0)) + new_drums * comes + new_bass * comes
+    fresh = fresh + new_other * curve(n, (0, 0), (begin, 0), (middle, 0.6), (1, 1)) + early
+    volume, voice_volume = _balance((music + early)[:from_begin], voice[:from_begin], loud)
+    return music * curve(n, (0, 1), (0.04, volume), (1, volume)), fresh, late, voice_volume
 
 
 def _fit(y, n):
@@ -775,7 +859,7 @@ def render_switch(a, first, out, b, into, style="blend"):
     end = min(len(b["bars"]) - 1, into + over + max(RAMP_BARS, int(np.ceil(plan["tail"] * plan["per_bar"]))) + 1)
     t0, t1, u0, u1 = a["bars"][begin]["t"], a["bars"][out]["t"], b["bars"][into]["t"], b["bars"][end]["t"]
     old = timeline(a, t0, begin, out, 1.0, speed, hold)
-    new = timeline(b, u0, into, end, 1 / speed, 1.0, over)
+    new = timeline(b, u0, into, end, plan.get("voice", 1 / speed), 1.0, over)
     instruments = ["drums", "bass", "other"]
     body, entry = play(a, instruments, t0, t1, old), play(b, instruments, u0, u1, new)
     samples = lambda seconds: int(round(seconds * SR))
@@ -800,17 +884,18 @@ def render_switch(a, first, out, b, into, style="blend"):
             switch += len(lead)
     elif style == "vocals":
         drop = samples(at(new, bar_time(b, into + over)) - at(new, u0))
-        beat, late, volume = _beat_goes_on(a, b, plan, into, new, voice[:drop], loud)
+        music_on, fresh, late, volume = _music_goes_on(a, b, plan, into, new, voice[:drop], loud)
         body[-samples(JOIN) :] = fade(body[-samples(JOIN) :], 0, JOIN)
-        add(fade(beat, JOIN, JOIN), switch - samples(JOIN))
+        add(fade(music_on, JOIN, JOIN), switch - samples(JOIN))
         switch -= samples(late)  # nudge the new song onto the beat
+        add(fade(fresh, JOIN, JOIN), switch - samples(JOIN))
         entry[: drop - samples(JOIN)] = 0
         entry[drop - samples(JOIN) :] = fade(entry[drop - samples(JOIN) :], JOIN, 0)
         thin = high_pass(voice[: drop + samples(0.02)], 100)[: drop]
         mix = np.clip((drop - np.arange(drop)) / samples(0.02), 0, 1).astype(np.float32)[:, None]
         voice[:drop] = thin * mix + voice[:drop] * (1 - mix)
-        settle = samples(b["bar"])  # the voice returns to its own volume within a bar after the drop
-        voice[: drop + settle] *= np.interp(np.arange(drop + settle), [0, drop, drop + settle], [volume, volume, 1]).astype(np.float32)[:, None]
+        change = samples(at(new, bar_time(b, into + plan["alone"] * plan["per_bar"])) - at(new, u0))
+        voice[:drop] *= np.interp(np.arange(drop), [0, change, drop], [volume, volume, 1]).astype(np.float32)[:, None]  # back to its own volume with its own music
     elif style == "beat":
         sung_from = samples(at(old, bar_time(a, out - plan["lead"])))
         lead, late, volume = _new_beat(a, b, plan, out, into, old, body, old_voice[sung_from:], loud)

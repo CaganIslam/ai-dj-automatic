@@ -82,17 +82,18 @@ async function choose(name) {
   spots = found; suggest(); draw();
 }
 const possible = bar => bar > current.clean + 2 && timeOf(current.name, bar) > live.position() + LATE;
+const fits = () => spots.pairs.some(row => row.some(p => p.styles.length));  // whether these two songs can be joined at all
 const pairAt = (out, into) => spots.pairs[spots.exits.findIndex(x => x.i === out)]?.[spots.entries.findIndex(e => e.i === into)];
 /* The best pair that is still possible, keeping what the user has set by hand. */
 function bestPair(out, into) {
   let best = null;
   spots.exits.forEach((x, i) => spots.entries.forEach((e, k) => {
-    const pair = spots.pairs[i][k]; if ((out === undefined ? possible(x.i) : x.i === out) && (into === undefined || e.i === into) && !(best?.pair.score >= pair.score)) best = { out: x.i, in: e.i, pair, style: picked?.style };
+    const pair = spots.pairs[i][k]; if (pair.styles.length && (out === undefined ? possible(x.i) : x.i === out) && (into === undefined || e.i === into) && !(best?.pair.score >= pair.score)) best = { out: x.i, in: e.i, pair, style: picked?.style };
   }));
   return best && withStyle(best);
 }
 /* Keep the way to switch that the user has set if it works here, otherwise take the best one. */
-function withStyle(p) { if (p.pair && !(byHand.style && p.pair.styles.some(s => s.style === p.style))) p.style = p.pair.styles[0].style; return p; }
+function withStyle(p) { if (p.pair && !p.pair.styles.length) p.style = null; else if (p.pair && !(byHand.style && p.pair.styles.some(s => s.style === p.style))) p.style = p.pair.styles[0].style; return p; }
 function suggest() {
   const keep = byHand.in ? picked?.in : undefined; byHand.out = false; picked = bestPair(undefined, keep) || bestPair();
   if (picked && keep !== undefined && picked.in !== keep) setPicked(picked.out, keep);
@@ -215,8 +216,9 @@ function drawPlaces() {
     const b = el("button", { ariaPressed: bar === picked[isExit ? "out" : "in"] }, el("b", { textContent: clock(timeOf(name, bar)) }), el("span", { textContent: spotName(name, bar, isExit) }), ...(bar === best ? [el("i", { textContent: T.suggested })] : []), ...(isExit ? [el("small")] : []));
     b.dataset.bar = bar; b.onclick = () => { set(bar); draw(true); }; return b;
   };
-  $("outs").replaceChildren(...list(spots.exits.map(x => x.i).filter(possible), picked.out, i => bestPair(i).pair.score).map(bar => place(current.name, bar, true, bestOut, setOut)));
-  $("ins").replaceChildren(...list(spots.entries.map(e => e.i), picked.in, i => pairAt(picked.out, i)?.score ?? bestPair(undefined, i)?.pair.score ?? 0).map(bar => place(next, bar, false, bestIn, setIn)));
+  $("outs").replaceChildren(...list(spots.exits.map(x => x.i).filter(i => possible(i) && bestPair(i)), picked.out, i => bestPair(i)?.pair.score ?? -1).map(bar => place(current.name, bar, true, bestOut, setOut)));
+  $("ins").replaceChildren(...list(spots.entries.map(e => e.i).filter(i => bestPair(undefined, i)), picked.in, i => pairAt(picked.out, i)?.score ?? bestPair(undefined, i)?.pair.score ?? 0).map(bar => place(next, bar, false, bestIn, setIn)));
+  $("choose").classList.toggle("one", !(picked.pair?.styles.length > 1));  // nothing to choose if there is one way
   $("hows").replaceChildren(...(picked.pair?.styles || []).map((s, i) => {
     const [title, about] = T.how[s.style], b = el("button", { className: "how", ariaPressed: s.style === picked.style }, el("strong", {}, title, ...(i ? [] : [el("i", { textContent: T.suggested })])), el("span", { textContent: about }));
     b.onclick = () => { byHand.style = true; picked.style = s.style; draw(true); }; return b;
@@ -226,10 +228,10 @@ function drawPlaces() {
 function drawDock() {
   $("dock").classList.toggle("hidden", !current); if (!current) return;
   $("pause").textContent = live.paused ? T.resume : T.pause;
-  const ok = $("ok"), p = picked?.pair; ok.classList.toggle("hidden", !picked || live.switching); ok.disabled = phase === "preparing";
+  const ok = $("ok"), p = picked?.pair; ok.classList.toggle("hidden", !picked || live.switching); ok.disabled = phase === "preparing" || !!p && !p.styles.length;
   ok.textContent = phase === "armed" ? T.change : T.confirm; ok.className = phase === "armed" ? "" : "primary"; if (!picked || live.switching) ok.classList.add("hidden");
-  $("why").textContent = !picked ? (next && spots ? T.no_exit_p : "") : phase === "armed" ? (live.switching ? "" : T.ready_p(songs[next].title))
-    : p ? sentence([...(howOf(picked)?.together ? [T.together(howOf(picked).together)] : []), ...(howOf(picked)?.reasons || p.reasons).map(r => T.reason[r])]) : "";
+  $("why").textContent = !picked ? (next && spots ? (fits() ? T.no_exit_p : T.no_way_p) : "") : phase === "armed" ? (live.switching ? "" : T.ready_p(songs[next].title))
+    : p && !p.styles.length ? T.no_way_here : p ? sentence([...(howOf(picked)?.together ? [T.together(howOf(picked).together)] : []), ...(howOf(picked)?.reasons || p.reasons).map(r => T.reason[r])]) : "";
   drawClock();
 }
 /* Everything that moves with the music. */
@@ -238,7 +240,7 @@ function drawClock() {
   if (!current || !live.song) return;
   const at = live.position(), length = data(current.name).length; $("time").textContent = `${clock(at)} / ${clock(length)}`;
   if (live.switching !== shownSwitching) { shownSwitching = live.switching; return drawDock(); }
-  $("say").textContent = phase === "armed" ? (live.switching ? T.switching : T.countdown(clock(live.plan.swap - live.time + .9))) : phase === "preparing" ? T.preparing : picked ? T.question : next && spots ? T.no_exit : T.left(clock(length - at));
+  $("say").textContent = phase === "armed" ? (live.switching ? T.switching : T.countdown(clock(live.plan.swap - live.time + .9))) : phase === "preparing" ? T.preparing : picked ? T.question : next && spots ? (fits() ? T.no_exit : T.no_way) : T.left(clock(length - at));
   if (picked && phase === "choose") document.querySelectorAll("#outs button").forEach(b => { const t = T.from_now(clock(timeOf(current.name, +b.dataset.bar) - at)), s = b.querySelector("small"); if (s.textContent !== t) s.textContent = t; });
 }
 (function frame() {

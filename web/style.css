@@ -115,3 +115,8 @@ body.dropping::after{content:attr(data-drop);position:fixed;inset:14px;border:4p
   .dock .wrap{flex-wrap:wrap;gap:8px 10px}.dock .say{order:-1;flex:1 0 100%}.dock #ok{margin-left:auto;font-size:16px;padding:12px 18px}
 }
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+
+/* one way to switch: nothing to choose there */
+#choose.one{grid-template-columns:1fr 1fr}
+#choose.one>:nth-child(3){display:none}
+@media(max-width:900px){#choose.one{grid-template-columns:1fr}}

@@ -10,6 +10,10 @@ import tempfile
 
 FOLDERS = os.pathsep.join([os.environ.get("PATH", ""), str(pathlib.Path.home() / ".local/bin"), "/opt/homebrew/bin", "/usr/local/bin"])
 KEYS = "C C# D Eb E F F# G Ab A Bb B".split()
+STYLES = {
+    "vocals": "the old song stops singing, the new one sings over its music, then the new music slowly takes over (usually the best).",
+    "beat": "new beat under the old vocals.", "blend": "slow, soft overlap.", "echo": "old song ends in an echo.", "cut": "direct switch.",
+}
 PAIRS = 24  # how many of the best pairs the agent gets to see
 RULES = """You help a beginner DJ during a live set. You cannot hear the songs, you only see this data. Choose only from the lists.
 "song" is the next song. If you keep the next song that is already chosen, also give out, in and style from one line under "Switches". If you choose another song, leave them null.
@@ -45,11 +49,12 @@ def brief(a, position, b, found, others, titles, wish):
         at = lambda song, i: clock(song["bars"][i]["t"])
         lines += ["Exits (number: time, after what):"] + [f"{x['i']}: {at(a, x['i'])}, {place(x)}" for x in found["exits"]]
         lines += ["Entries (number: time, at what):"] + [f"{e['i']}: {at(b, e['i'])}, {place(e)}" for e in found["entries"]]
-        pairs = [(pair, x["i"], e["i"]) for x, row in zip(found["exits"], found["pairs"]) for e, pair in zip(found["entries"], row)]
+        pairs = [(pair, x["i"], e["i"]) for x, row in zip(found["exits"], found["pairs"]) for e, pair in zip(found["entries"], row) if pair["styles"]]
         lines.append("Switches (out > in: score, facts; styles with score):")
         for pair, out, into in sorted(pairs, key=lambda p: -p[0]["score"])[:PAIRS]:
             lines.append(f"{out} > {into}: {pair['score']:.2f}, {' '.join(pair['reasons'])}; " + ", ".join(f"{s['style']} {s['score']:.2f}" for s in pair["styles"]))
-        lines.append("Styles: vocals = new vocals over the old beat, then the new beat drops. beat = new beat under the old vocals. blend = slow, soft overlap. echo = old song ends in an echo. cut = direct switch.")
+        offered = {s["style"] for pair, _, _ in pairs for s in pair["styles"]}
+        lines.append("Styles: " + " ".join(f"{name} = {about}" for name, about in STYLES.items() if name in offered))
     return "\n".join(lines) + f"\nThe user says: {wish.strip()[:300] or 'choose the best switch'}"
 
 
@@ -79,7 +84,7 @@ def check(answer, chosen, found, names):
     if song and song == chosen:
         for x, row in zip(found["exits"], found["pairs"]):
             for e, pair in zip(found["entries"], row):
-                if (x["i"], e["i"]) == (answer.get("out"), answer.get("in")):
+                if (x["i"], e["i"]) == (answer.get("out"), answer.get("in")) and pair["styles"]:
                     styles = [s["style"] for s in pair["styles"]]
                     result.update({"out": x["i"], "in": e["i"], "style": answer["style"] if answer.get("style") in styles else styles[0]})
     return result

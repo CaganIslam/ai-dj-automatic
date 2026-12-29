@@ -20,7 +20,8 @@ def song(name, bar=2.0, key=(0, 0), choruses=((10, 25), (40, 55)), clean=1.0, co
 @pytest.fixture(autouse=True)
 def sung_everywhere(monkeypatch):
     """The songs of these tests have no audio files: everything is sung and has a beat."""
-    even = lambda s: dict(voice=np.ones(int(s["length"] * engine.FPS)), sung=np.ones(len(s["bars"])), drums=np.full(len(s["bars"]), -20.0))
+    monkeypatch.setattr(engine, "ALL_WAYS", True)
+    even = lambda s: dict(voice=np.ones(int(s["length"] * engine.FPS)), sung=np.ones(len(s["bars"])), drums=np.full(len(s["bars"]), -20.0), loud=np.full(len(s["bars"]), -14.0))
     monkeypatch.setattr(engine, "activity", even)
 
 
@@ -169,7 +170,7 @@ def loop_of(monkeypatch, sung=1.0, drums=-20.0, quiet_from=None):
         level = np.full(len(s["bars"]), drums)
         if quiet_from and s["name"] == "a":
             level[quiet_from:] = -60
-        return dict(voice=np.full(int(s["length"] * engine.FPS), sung), sung=np.full(len(s["bars"]), sung), drums=level)
+        return dict(voice=np.full(int(s["length"] * engine.FPS), sung), sung=np.full(len(s["bars"]), sung), drums=level, loud=np.full(len(s["bars"]), -14.0))
     monkeypatch.setattr(engine, "activity", activity)
 
 
@@ -180,16 +181,28 @@ def styles(a, b, out=40, into=40):
 
 def test_singing_over_the_other_beat_is_offered_when_it_fits(monkeypatch):
     assert styles(song("a"), song("b")) == ["vocals", "beat", "blend", "echo", "cut"]
-    assert "vocals" not in styles(song("a"), song("b", bar=2.3))  # a voice cannot be stretched that far
-    assert styles(song("a"), song("b", bar=2.7)) == ["echo", "cut"]
+    assert "vocals" in styles(song("a"), song("b", bar=2.8))  # the old music follows the voice at any tempo
     loop_of(monkeypatch, sung=0.1)
     assert styles(song("a"), song("b")) == ["blend", "echo", "cut"]
 
 
-def test_clashing_keys_leave_only_the_drums():
+def test_one_way_is_offered_unless_the_user_wants_all(monkeypatch):
+    monkeypatch.setattr(engine, "ALL_WAYS", False)
+    assert styles(song("a"), song("b")) == ["vocals"]
+    loop_of(monkeypatch, sung=0.1)
+    found = engine.spots(song("a"), 10, song("b"))
+    assert all(not pair["styles"] and pair["score"] < 0 for row in found["pairs"] for pair in row)
+
+
+def test_old_music_moves_to_the_key_of_the_new_voice(monkeypatch):
+    assert engine._key_shift(song("a"), song("b")) == 0
+    assert engine._key_shift(song("a"), song("b", key=(2, 0))) in (1, 2, -2)
     pair = engine.score_pair(song("a"), 10, dict(i=40, score=0.5), song("b", key=(6, 0)), dict(i=40, score=0.5), True)
     vocals = next(s for s in pair["styles"] if s["style"] == "vocals")
-    assert "drums_only" in vocals["reasons"] and vocals["after"] == 8.0  # four bars instead of eight
+    assert "keys_moved" in vocals["reasons"] and vocals["after"] == 32.0  # sixteen bars
+    monkeypatch.setattr(engine, "KEY_SHIFT", 0)
+    pair = engine.score_pair(song("a"), 10, dict(i=40, score=0.5), song("b", key=(6, 0)), dict(i=40, score=0.5), True)
+    assert "drums_only" in pair["styles"][0]["reasons"]
 
 
 def test_old_beat_repeats_if_the_song_goes_quiet(monkeypatch):

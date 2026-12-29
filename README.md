@@ -65,13 +65,12 @@ If Claude Code or Codex is installed and signed in on your Mac, a box appears un
 2. All-In-One finds beats, bars and sections.
 3. Possible exits (chorus ends) and entries (chorus starts) move to a nearby bar where the singer pauses, so lines are not cut in half.
 4. Pairs of exit and entry are scored on tempo, key, energy, vocals, and how strong that part of the song is.
-5. For each pair, the app offers the ways to switch that fit, best first:
-   - **New vocals over this beat**: the playing song's beat goes on, the next song's vocals start over it, and 4 to 8 bars later the next song's own beat drops.
-   - **New beat under these vocals**: the other way round.
-   - **Blend**, **Echo out** and **Switch directly**.
-6. In a blend, the new one fades in under the last 4 to 8 bars of the old one, without its vocals. Halfway, it takes over the drums, and the bass too if the keys match. Its chorus lands exactly when the old song ends, and the old song fades out over the next bars.
-7. The two songs rarely have the same tempo, so they meet in the middle: over about 8 bars the old song slowly moves to a shared tempo, both play together there, and the new song slowly returns to its own. The pitch does not change. Outside a transition, songs always play at their own speed.
-8. If the tempos are more than 25% apart, the drums of the old song stop at its exit. Its last melody and words are held as a long echo, and the beat of the new song starts under it.
+5. The playing song finishes its line and stops singing, but its music goes on. If its beat stops there, its last bars are repeated.
+6. The next song starts to sing over that music, usually for 8 bars. Then its own hi-hats and melody come in quietly, halfway its drums and bass take over, and the old music fades away. After 16 bars only the next song is left.
+7. The two songs rarely have the same tempo. Over about 8 bars the old song slowly moves to the tempo of the next one, so that the new voice stays within 5% of its own speed. Songs with a similar tempo are suggested first, because they sound the most natural.
+8. If the keys clash, the old music moves by up to two half steps to fit the new voice. If that is not enough, only its drums go on.
+
+The code also has older ways to switch (blend, echo, direct, new beat under the old vocals). To get them as a third choice on the page, create an empty file named `data/all-ways` and restart the app.
 
 No language model is needed. If you ask your own agent, it gets song titles, times and numbers, never audio.
 

@@ -9,7 +9,7 @@ const LANGUAGES = {
     l_chorus: "chorus", l_verse: "verse", l_inst: "instrumental, solo, bridge", l_edge: "intro, outro",
     pause: "Pause", resume: "Continue", finish: "Stop", ask_agent: a => `Ask ${a}`, wish: "For example: make it softer, or: what should come next?", send: "Ask", thinking: "Thinking", says: (a, w) => `${a}: ${w}`, ask_how: "3. How should it switch?",
     how: {
-      vocals: ["New vocals over this beat", "This song's beat goes on, the next song's vocals start over it. Then its own beat drops."],
+      vocals: ["Vocals first, then the music", "This song stops singing and its music goes on. The next song sings over it, then its own music slowly takes over."],
       beat: ["New beat under these vocals", "The next song's beat comes in while this song is still singing, then its vocals follow."],
       blend: ["Blend", "The next song fades in underneath and slowly takes over."],
       echo: ["Echo out", "This song ends in a long echo and the next one starts under it."],
@@ -18,7 +18,7 @@ const LANGUAGES = {
     waiting: "Pick the next song above", left: t => `${t} left in this song`,
     ask_out: s => `1. Where should ${s} end?`, ask_in: s => `2. Where should ${s} start?`, suggested: "suggested", from_now: t => `in ${t}`,
     confirm: "Confirm", change: "Change", preparing: "Preparing the switch", countdown: t => `Switch in ${t}`, switching: "Switching", ready_p: s => `${s} is ready. You can still change it.`,
-    question: "Is this switch right?", passed: "That place is over. Here is the next good one.", no_exit: "Too late to switch", no_exit_p: "This song is about to end. Pick a new one after that.",
+    question: "Is this switch right?", passed: "That place is over. Here is the next good one.", no_way: "These two songs do not fit", no_way_p: "The next song needs vocals and this one needs a steady beat. Pick another song.", no_way_here: "It does not work here. The next song has to start singing at this place.", no_exit: "Too late to switch", no_exit_p: "This song is about to end. Pick a new one after that.",
     together: s => `${s} seconds together`, end_at: "Ends at", start_at: "Starts at", remove: s => `Remove ${s}`,
     s_queued: "waiting", s_working: "listening", s_used: "played", s_best: "fits best", s_loading: "loading",
     pick_first: "Which song goes first?", pick_first_p: "Press one above and it starts right away.", you_pick: "You pick", over: "The song is over", over_p: "Press a song above to keep going.",
@@ -29,7 +29,7 @@ const LANGUAGES = {
     entry(p) { const s = p.label === "chorus" ? this.chorus(p.n) + (p.turn > 1 ? `, round ${p.turn}` : "") : this.label[p.label] || "this part"; return { top: "from the top", first: "at the first verse", before: `just before ${s}` }[p.where] || `at ${s}`; },
     exit(p) { if (!p.label) return "when the song ends"; const s = p.label === "chorus" ? this.chorus(p.n) + (p.turn < p.turns ? `, round ${p.turn}` : "") : this.label[p.label] || "this part"; return `after ${s}`; },
     middle(s) { return `in the middle of ${s.label === "chorus" ? this.chorus(s.n) : "the " + (this.label[s.label] || "part")}`; },
-    reason: { tempo_same: "almost the same speed", tempo_close: "similar speed", tempo_near: "speeds are a little apart", tempo_far: "very different speeds", keys_match: "the notes fit", drums_only: "the notes clash, so mostly drums overlap", energy_same: "energy stays up", energy_up: "energy goes up", energy_down: "calms down a little", vocal_risk: "may cut a line" },
+    reason: { tempo_same: "almost the same speed", tempo_close: "similar speed", tempo_near: "speeds are a little apart", tempo_far: "very different speeds", keys_match: "the notes fit", keys_moved: "the notes are tuned to fit", drums_only: "the notes clash, so mostly drums overlap", energy_same: "energy stays up", energy_up: "energy goes up", energy_down: "calms down a little", vocal_risk: "may cut a line" },
     error: { unsupported_file: f => `${f}: add an mp3, m4a or wav file`, unreadable_file: "This file cannot be opened. It may be locked or broken", too_short: "This song is too short", no_beat: "No steady beat found in this song", no_sections: "No good place to switch found in this song", analysis_failed: "This song could not be analyzed", too_late: "Too late for that place, pick a later one", no_room: "That is too close to the end of the song", song_missing: "This song is no longer in the list", render_failed: "The audio could not be prepared", no_agent: "No AI agent found on this Mac", agent_failed: "The agent did not answer. Open it once in Terminal and check that you are signed in", offline: "The app is closed. Open it again", unknown: "Something went wrong" },
   },
   tr: {
@@ -40,7 +40,7 @@ const LANGUAGES = {
     l_chorus: "nakarat", l_verse: "sözlü bölüm", l_inst: "sözsüz, solo, köprü", l_edge: "giriş, kapanış",
     pause: "Duraklat", resume: "Devam et", finish: "Bitir", ask_agent: a => `Ajana sor (${a})`, wish: "Mesela: daha yumuşak geçsin, ya da: sıradaki ne olsun?", send: "Sor", thinking: "Düşünüyor", says: (a, w) => `${a}: ${w}`, ask_how: "3. Nasıl geçsin?",
     how: {
-      vocals: ["Yeni söz, bu ritmin üstünde", "Bu şarkının ritmi devam eder, sıradakinin sözü üstüne girer. Sonra kendi ritmi patlar."],
+      vocals: ["Önce sözü, sonra müziği gelsin", "Bu şarkının sözü biter, müziği devam eder. Sıradakinin sözü üstüne girer, sonra kendi müziği yavaş yavaş artar."],
       beat: ["Yeni ritim, bu sözün altında", "Bu şarkı hâlâ söylerken altına sıradakinin ritmi girer, sonra onun sözü başlar."],
       blend: ["Üst üste bindir", "Sıradaki şarkı alttan girer, yavaş yavaş yerini alır."],
       echo: ["Yankıyla bitir", "Bu şarkı uzun bir yankıyla biter, sıradaki onun altından başlar."],
@@ -49,7 +49,7 @@ const LANGUAGES = {
     waiting: "Sıradaki şarkıyı yukarıdan seç", left: t => `Bu şarkının bitmesine ${t} var`,
     ask_out: s => `1. ${s} nerede bitsin?`, ask_in: s => `2. ${s} nereden başlasın?`, suggested: "önerim", from_now: t => `${t} sonra`,
     confirm: "Onayla", change: "Değiştir", preparing: "Geçişi hazırlıyorum", countdown: t => `Geçişe ${t}`, switching: "Geçiyor", ready_p: s => `${s} hazır. Hâlâ değiştirebilirsin.`,
-    question: "Geçiş böyle olsun mu?", passed: "O yer geçti, bir sonraki uygun yeri önerdim.", no_exit: "Geçiş için geç kaldık", no_exit_p: "Bu şarkı bitmek üzere. Bitince yenisini seç.",
+    question: "Geçiş böyle olsun mu?", passed: "O yer geçti, bir sonraki uygun yeri önerdim.", no_way: "Bu iki şarkı birbirine uymuyor", no_way_p: "Sıradakinin sözü, bunun da düzenli ritmi olmalı. Başka şarkı seç.", no_way_here: "Burada olmuyor. Sıradaki şarkı burada söze başlamalı.", no_exit: "Geçiş için geç kaldık", no_exit_p: "Bu şarkı bitmek üzere. Bitince yenisini seç.",
     together: s => `${s} saniye birlikte çalar`, end_at: "Biter", start_at: "Başlar", remove: s => `${s} listeden çıkar`,
     s_queued: "sırada bekliyor", s_working: "dinliyorum", s_used: "çaldı", s_best: "en uygunu", s_loading: "açılıyor",
     pick_first: "Hangi şarkıyla başlayalım?", pick_first_p: "Yukarıdan birine bas, hemen çalmaya başlar.", you_pick: "Sen seç", over: "Şarkı bitti", over_p: "Devam etmek için yukarıdan bir şarkıya bas.",
@@ -61,7 +61,7 @@ const LANGUAGES = {
     entry(p) { const s = p.label === "chorus" ? this.chorus(p.n) + (p.turn > 1 ? `ın ${p.turn}. turundan` : "tan") : this.from[p.label] || "bu bölümden"; return { top: "baştan", first: "ilk sözlü bölümden", before: `${s} biraz önceden` }[p.where] || s; },
     exit(p) { if (!p.label) return "şarkı bitince"; return `${p.label === "chorus" ? this.chorus(p.n) + (p.turn < p.turns ? `ın ${p.turn}. turu` : "") : this.label[p.label] || "bölüm"} bitince`; },
     middle(s) { return `${s.label === "chorus" ? this.chorus(s.n) : this.label[s.label] || "bölüm"} ortasında`; },
-    reason: { tempo_same: "hızları neredeyse aynı", tempo_close: "hızları yakın", tempo_near: "hızları biraz farklı", tempo_far: "hızları çok farklı", keys_match: "notaları uyumlu", drums_only: "notaları uymuyor, o yüzden daha çok davul duyulur", energy_same: "enerji düşmüyor", energy_up: "enerji yükseliyor", energy_down: "biraz sakinleşiyor", vocal_risk: "söz bölünebilir" },
+    reason: { tempo_same: "hızları neredeyse aynı", tempo_close: "hızları yakın", tempo_near: "hızları biraz farklı", tempo_far: "hızları çok farklı", keys_match: "notaları uyumlu", keys_moved: "notalarını birbirine uydururum", drums_only: "notaları uymuyor, o yüzden daha çok davul duyulur", energy_same: "enerji düşmüyor", energy_up: "enerji yükseliyor", energy_down: "biraz sakinleşiyor", vocal_risk: "söz bölünebilir" },
     error: { unsupported_file: f => `${f}: mp3, m4a ya da wav dosyası at`, unreadable_file: "Bu dosya açılmıyor. Kilitli ya da bozuk olabilir", too_short: "Bu şarkı çok kısa", no_beat: "Bu şarkıda düzenli bir ritim bulamadım", no_sections: "Bu şarkıda geçiş yapılacak bir yer bulamadım", analysis_failed: "Bu şarkı çözümlenemedi", too_late: "Orası için geç kaldık, daha ileride bir yer seç", no_room: "Orası şarkının sonuna çok yakın", song_missing: "Bu şarkı artık listede yok", render_failed: "Ses hazırlanamadı", no_agent: "Bu Mac'te yapay zeka ajanı bulamadım", agent_failed: "Ajan cevap vermedi. Terminalde bir kez açıp giriş yaptığından emin ol", offline: "Uygulama kapalı. Tekrar aç", unknown: "Bir şey ters gitti" },
   },
 };
