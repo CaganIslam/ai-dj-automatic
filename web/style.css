@@ -120,3 +120,7 @@ body.dropping::after{content:attr(data-drop);position:fixed;inset:14px;border:4p
 #choose.one{grid-template-columns:1fr 1fr}
 #choose.one>:nth-child(3){display:none}
 @media(max-width:900px){#choose.one{grid-template-columns:1fr}}
+
+/* both songs play: the old one stays on screen until its music is gone */
+#pair.both #seam{opacity:0}
+#pair.both #stripA{opacity:.7}

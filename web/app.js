@@ -230,7 +230,7 @@ function drawDock() {
   $("pause").textContent = live.paused ? T.resume : T.pause;
   const ok = $("ok"), p = picked?.pair; ok.classList.toggle("hidden", !picked || live.switching); ok.disabled = phase === "preparing" || !!p && !p.styles.length;
   ok.textContent = phase === "armed" ? T.change : T.confirm; ok.className = phase === "armed" ? "" : "primary"; if (!picked || live.switching) ok.classList.add("hidden");
-  $("why").textContent = !picked ? (next && spots ? (fits() ? T.no_exit_p : T.no_way_p) : "") : phase === "armed" ? (live.switching ? "" : T.ready_p(songs[next].title))
+  $("why").textContent = !picked ? (next && spots ? (fits() ? T.no_exit_p : T.no_way_p) : "") : phase === "armed" ? (live.switching ? T.switching_p(songs[current.name].title, songs[next].title) : T.ready_p(songs[next].title))
     : p && !p.styles.length ? T.no_way_here : p ? sentence([...(howOf(picked)?.together ? [T.together(howOf(picked).together)] : []), ...(howOf(picked)?.reasons || p.reasons).map(r => T.reason[r])]) : "";
   drawClock();
 }
@@ -240,13 +240,15 @@ function drawClock() {
   if (!current || !live.song) return;
   const at = live.position(), length = data(current.name).length; $("time").textContent = `${clock(at)} / ${clock(length)}`;
   if (live.switching !== shownSwitching) { shownSwitching = live.switching; return drawDock(); }
-  $("say").textContent = phase === "armed" ? (live.switching ? T.switching : T.countdown(clock(live.plan.swap - live.time + .9))) : phase === "preparing" ? T.preparing : picked ? T.question : next && spots ? (fits() ? T.no_exit : T.no_way) : T.left(clock(length - at));
+  $("say").textContent = phase === "armed" ? (live.switching ? T.switching : T.countdown(clock(live.plan.enter - live.time + .9))) : phase === "preparing" ? T.preparing : picked ? T.question : next && spots ? (fits() ? T.no_exit : T.no_way) : T.left(clock(length - at));
   if (picked && phase === "choose") document.querySelectorAll("#outs button").forEach(b => { const t = T.from_now(clock(timeOf(current.name, +b.dataset.bar) - at)), s = b.querySelector("small"); if (s.textContent !== t) s.textContent = t; });
 }
 (function frame() {
   if (current && live.song) {
     const half = $("pair").clientWidth / 2, at = live.position(); let x = half;
-    if (picked) x = Math.max(4, half + (at - timeOf(current.name, picked.out)) * scale()); else slide($("stripA"), at);
+    const other = live.entering; $("pair").classList.toggle("both", other !== null);
+    if (other !== null) { slide($("stripA"), at); slide($("stripB"), other); }
+    else if (picked) x = Math.max(4, half + (at - timeOf(current.name, picked.out)) * scale()); else slide($("stripA"), at);
     $("needle").style.left = x + "px"; $("past").style.width = x + "px";
   }
   requestAnimationFrame(frame);

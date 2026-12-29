@@ -244,3 +244,15 @@ def test_agent_brief_is_short_and_complete():
     text = agent.brief(a, 25.0, b, found, [b], {"a": "First", "b": "Second"}, "softer")
     assert "First, 120 BPM, C major" in text and "The user says: softer" in text and len(text) < 6000
     assert all(f"\n{x['i']}: " in text for x in found["exits"])
+
+
+def test_the_chosen_way_reaches_the_renderer(monkeypatch):
+    asked = []
+    monkeypatch.setattr(engine, "render_switch", lambda a, first, out, b, into, style: asked.append(style) or (np.zeros((10, 2), np.float32), {}))
+    monkeypatch.setattr(app, "songs", {"a": song("a"), "b": song("b")})
+    body = {"from": "a", "to": "b", "first": 0, "after": 0, "out": 40, "in": 40}
+    for style in ("vocals", "beat", "blend", "echo", "cut"):
+        app.api_switch(dict(body, style=style))
+    assert asked == ["vocals", "beat", "blend", "echo", "cut"]
+    with pytest.raises(engine.SongError):
+        app.api_switch(dict(body, style="rm"))

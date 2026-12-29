@@ -170,8 +170,11 @@ def api_switch(body):
         raise SongError("too_late")
     if not (out < len(a["bars"]) and 0 <= into < len(b["bars"]) - 8):
         raise SongError("no_room")
+    style = body.get("style")
+    if style != "cut" and style not in engine.PLANS:
+        raise SongError("render_failed")
     with render_lock:
-        y, info = engine.render_switch(a, first, out, b, into, "cut" if body.get("style") == "cut" else "blend")
+        y, info = engine.render_switch(a, first, out, b, into, style)
     return wav(y), "audio/wav", [("X-Switch", json.dumps(info))]
 
 

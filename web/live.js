@@ -35,7 +35,7 @@ const live = {
     if (start < this.time + 0.1) return false;
     const sound = this.sound(clip, start, 0, J); sound.gain.setValueAtTime(1, end - J); sound.gain.linearRampToValueAtTime(0, end);
     this.song.gain.setValueAtTime(1, start); this.song.gain.linearRampToValueAtTime(0, start + J);
-    this.plan = { name, start, swap: start + info.at, end, info, sound, next: this.sound(track, end - J, info.enter - J, J), length: track.duration };
+    this.plan = { name, start, enter: start + info.at, swap: start + info.gone, end, info, sound, next: this.sound(track, end - J, info.enter - J, J), length: track.duration };
     return true;
   },
   /* Take the switch back. False if it has already begun. */
@@ -48,14 +48,17 @@ const live = {
   position() {
     const s = this.song, p = this.plan, t = this.time, part = (a, b, x, y) => x + (y - x) * Math.min(1, (t - a) / (b - a));
     if (s.arrive && t < s.arrive.end) return part(s.arrive.swap, s.arrive.end, s.arrive.from, s.arrive.enter);
-    return p && t > p.start ? part(p.start, p.swap, p.info.leave, p.info.out) : Math.max(0, t - s.zero);
+    if (p && t > p.enter) return p.info.out + t - p.enter; // its music goes on under the next song
+    return p && t > p.start ? part(p.start, p.enter, p.info.leave, p.info.out) : Math.max(0, t - s.zero);
   },
+  /* Seconds into the next song while both play, otherwise null. */
+  get entering() { const p = this.plan, t = this.time; return p && t > p.enter ? p.info.into + (p.info.enter - p.info.into) * Math.min(1, (t - p.enter) / (p.end - p.enter)) : null; },
   /* Call often. Returns "swapped" when the next song has taken over and "ended" when the music is over. */
   tick() {
     const s = this.song, p = this.plan; if (!s) return null;
     if (p && this.time >= p.swap) {
       s.source.stop(); this.plan = null;
-      this.song = { name: p.name, zero: p.end - this.grid(p.info.enter), length: p.length, ...p.next, arrive: { swap: p.swap, end: p.end, from: p.info.into, enter: p.info.enter } };
+      this.song = { name: p.name, zero: p.end - this.grid(p.info.enter), length: p.length, ...p.next, arrive: { swap: p.enter, end: p.end, from: p.info.into, enter: p.info.enter } };
       for (const name of this.tracks.keys()) if (name !== p.name) this.tracks.delete(name);
       return "swapped";
     }

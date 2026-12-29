@@ -24,7 +24,7 @@ VERSION = 1  # bump when the analysis output changes
 SR = 44100
 FPS = 100  # frames per second used to track vocals
 MIN_PART, MAX_PART, IDEAL_PART = 20.0, 50.0, 35.0  # length of a "best part" in seconds
-TIME_TO_CHOOSE = 75.0  # seconds the next song should have left, to pick the one after it without a rush
+TIME_TO_CHOOSE = 100.0  # seconds the next song should have left, to pick the one after it without a rush
 VOCAL_RISK = 0.33  # below this cleanliness we warn that a sung line may be cut
 MAX_STRETCH = 0.12  # a direct switch between songs further apart in tempo uses an echo
 MAX_MEET = 1.25  # songs up to this far apart in tempo meet in the middle, others overlap without the old song's drums
@@ -850,7 +850,7 @@ def render_switch(a, first, out, b, into, style="blend"):
     a may change from bar `first` on, ends at bar `out`, and b starts at bar `into`. style is one of PLANS or "cut",
     and a style that does not work for these places becomes a blend.
     Both ends of the audio are identical to track(a) and track(b), so a player can join them without a gap.
-    Returns (audio, info): leave and out = times in a where it begins and where a ends, at = seconds until b takes over,
+    Returns (audio, info): leave and out = times in a where it begins and where a ends, at = seconds until b takes over, gone = until nothing of a is left,
     into and enter = times in b where b starts and where the audio ends, bar = the bar of b at that time."""
     plan = dict(_pair(a, b)[0], style="cut", speed=1.0) if style == "cut" else PLANS[style](a, first, out, b, into) or plan_blend(a, first, out, b, into)
     style, speed, hold = plan["style"], plan["speed"], 0 if plan["far"] else plan["lead"]
@@ -932,7 +932,7 @@ def render_switch(a, first, out, b, into, style="blend"):
         if style == "vocals":
             early_voice = early_voice * volume  # as loud as the line it belongs to
         add(early_voice, switch + samples(0.02) - len(early_voice))
-    return limit(music[: switch + len(entry)]), dict(leave=t0, out=t1, at=switch / SR, into=u0, enter=u1, bar=end)
+    return limit(music[: switch + len(entry)]), dict(leave=t0, out=t1, at=switch / SR, gone=switch / SR + (drop / SR if style == "vocals" else 0), into=u0, enter=u1, bar=end, style=style)
 
 
 def load_audio(path):
