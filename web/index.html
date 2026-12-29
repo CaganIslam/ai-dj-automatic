@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AI DJ Automatic</title>
+<link rel="stylesheet" href="/web/style.css">
+</head>
+<body>
+<header class="wrap top">
+  <h1>AI DJ Automatic</h1>
+  <div class="mode" role="group" data-aria="mode">
+    <button id="best" aria-pressed="true" data-t="best"></button>
+    <button id="long" aria-pressed="false" data-t="long"></button>
+  </div>
+  <button id="add" data-t="add"></button>
+  <button id="lang" class="plain" data-t="other_language"></button>
+  <input id="file" type="file" accept=".mp3,.m4a,.wav,.flac,.ogg,.aac,.aiff,.aif" multiple class="hidden">
+</header>
+
+<main>
+  <div class="wrap"><div id="songs" class="songs"></div></div>
+  <div class="wrap"><section id="empty" class="empty hidden"><h2></h2><p></p><button class="primary"></button></section></div>
+
+  <section id="decks" class="decks hidden" data-aria="decks">
+    <div class="wrap row"><span class="name" id="nameA"></span><span class="role" data-t="playing"></span><span class="spot" id="spotA"></span></div>
+    <div class="pair">
+      <div class="strip" id="stripA" tabindex="0" role="slider" data-aria="strip_a"><svg></svg><div class="shade"></div></div>
+      <div class="gap"></div>
+      <div class="strip" id="stripB" tabindex="0" role="slider" data-aria="strip_b"><svg></svg><div class="shade"></div></div>
+      <div class="seam" id="seam"></div><div class="needle hidden" id="needle"></div>
+    </div>
+    <div class="wrap row"><span class="name" id="nameB"></span><span class="role" data-t="up_next"></span><span class="spot" id="spotB"></span></div>
+    <div class="wrap legend"><span><i style="background:var(--chorus)"></i><span data-t="l_chorus"></span></span><span><i style="background:var(--verse)"></i><span data-t="l_verse"></span></span><span><i style="background:var(--instrumental)"></i><span data-t="l_inst"></span></span><span><i style="background:var(--edge)"></i><span data-t="l_edge"></span></span><span data-t="drag_hint"></span></div>
+  </section>
+
+  <section id="suggestions" class="wrap section hidden"><h2 id="heading"></h2><p id="sub"></p><div id="options"></div></section>
+
+  <section id="mixPart" class="wrap section hidden">
+    <h2 data-t="your_mix"></h2><ol id="mix" class="mix"></ol>
+    <div class="finish"><button id="playAll"></button><button id="download" data-t="download"></button><button id="undo" class="plain" data-t="undo"></button><button id="restart" class="plain" data-t="restart"></button></div>
+  </section>
+</main>
+<div id="toast" class="toast hidden" role="status"></div>
+<audio id="audio"></audio>
+<script src="/web/i18n.js"></script>
+<script src="/web/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,59 @@
+import pathlib
+import sys
+
+import numpy as np
+
+sys.path.insert(0, str(pathlib.Path(__file__).parent.parent))
+import app  # noqa: E402
+import engine  # noqa: E402
+
+
+def song(name, bar=2.0, key=(0, 0), choruses=((10, 25), (40, 55)), clean=1.0, count=80):
+    bars = [dict(t=i * bar, in_at=i * bar, in_clean=clean, out_at=i * bar, out_clean=clean, power=0.8, db_before=-14, db_after=-14) for i in range(count)]
+    point = lambda i, n, where: dict(i=i, label="chorus", n=n, turn=1, turns=1, where=where, main=True, score=0.8, in_part=True)
+    return dict(name=name, length=count * bar, bar=bar, key=list(key), bars=bars,
+                entries=[point(a, n, "start") for n, (a, _) in enumerate(choruses, 1)], exits=[point(b, n, "end") for n, (_, b) in enumerate(choruses, 1)])
+
+
+def test_keys_match():
+    assert engine.keys_match((0, 0), (0, 0))  # C major, C major
+    assert engine.keys_match((0, 0), (9, 1))  # C major, A minor
+    assert engine.keys_match((0, 0), (7, 0))  # C major, G major
+    assert not engine.keys_match((0, 0), (6, 0))  # C major, F sharp major
+
+
+def test_phrase_gap_finds_the_pause():
+    vocals = np.ones(1000)
+    vocals[480:540] = 0  # silence from 4.8 s to 5.4 s
+    at, clean = engine.phrase_gap(vocals, 5.0, 0.9, 0.6)
+    assert at == 5.0 and clean > 0.9
+    at, _ = engine.phrase_gap(vocals, 4.6, 0.9, 0.6)
+    assert 4.8 < at < 4.9
+
+
+def test_phrase_gap_without_a_pause_is_risky():
+    _, clean = engine.phrase_gap(np.ones(1000), 5.0, 0.9, 0.6)
+    assert clean < engine.VOCAL_RISK
+
+
+def test_tempo_ratio_allows_double_time():
+    assert abs(engine.tempo_ratio(song("a", 2.0), song("b", 1.0)) - 1) < 1e-9
+
+
+def test_suggest_prefers_similar_songs_and_gives_options():
+    a, same, far = song("a"), song("same"), song("far", bar=2.5, key=(6, 0))
+    result = engine.suggest(a, 10, [far, same])
+    assert [options[0]["to"] for options in result] == ["same", "far"]
+    assert "tempo_same" in result[0][0]["reasons"] and "tempo_far" in result[1][0]["reasons"]
+    assert all(1 <= len(options) <= 3 and all(o["out"] > 10 for o in options) for options in result)
+
+
+def test_risky_cut_is_flagged():
+    result = engine.suggest(song("a"), 10, [song("b", clean=0.1)])
+    assert "vocal_risk" in result[0][0]["reasons"]
+
+
+def test_safe_name():
+    assert app.safe_name("Çığlık Ğüşİ (live)") == "ciglik-gusi-live"
+    assert app.safe_name("../../etc") == "etc"
+    assert app.safe_name("???") == "song"
