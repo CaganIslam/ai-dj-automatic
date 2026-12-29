@@ -1,10 +1,10 @@
 # AI DJ Automatic
 
-Drop in your songs and get DJ-style transitions without knowing how to DJ. The app listens to each song, finds the choruses, and suggests: end this song here, start the next one there. You listen, pick one, and move on to the next song. When you are done, you download one mp3.
+Play a live set without knowing how to DJ. Drop in your songs and start one. While it plays, pick the next song, and the app suggests where to leave this one, where to enter the next one, and how to switch. You choose, press **Confirm**, and the switch happens live, on the beat, without the music stopping.
 
 Everything runs on your Mac. No account, no API key, and your songs never leave the computer.
 
-![The app showing two songs lined up at the switch point, with three suggestions below](docs/screenshot.png)
+![The app playing a song, with the next one lined up below it and suggestions for the switch](docs/screenshot.png)
 
 ## Install
 
@@ -43,13 +43,15 @@ To uninstall, delete `~/AI-DJ-Automatic`, the Desktop shortcut and those cache f
 ## Use
 
 1. Drop at least two songs on the page (mp3, m4a, wav, flac, ogg, aiff). Each takes about 15 seconds to analyze.
-2. Pick the first song, or press **You pick**.
-3. Press **Listen** on a suggestion. If you like it, press **Use this**. The next song becomes the current one.
-4. Choose **Play together** to overlap the two songs like a DJ, or **Switch directly** for a clean cut.
-5. Not happy with the spot? Drag either strip left or right. It snaps to the beat.
-6. Press **Download mp3**.
+2. Press a song. It starts right away and shows on the upper strip.
+3. Press the song you want next. It shows on the lower strip.
+4. Choose where the playing song ends, where the next one starts, and how to switch. The best choice is marked **suggested**. You can also drag either strip, it snaps to the beat.
+5. Press **Confirm**. A countdown shows when the switch comes. Until then you can still press **Change**.
+6. After the switch, the next song moves up and you pick a new one.
 
-**Best parts only** plays 20 to 50 seconds of each song. **Play longer** lets songs run and switches after a chorus.
+If you do not confirm in time, the song keeps playing and the app suggests the next good place. Confirm at least a few seconds before the switch. Keep the browser tab open while you play.
+
+**Best parts only** suggests 20 to 50 seconds of each song. **Play longer** starts songs from the top and suggests later switches.
 
 The page is in English or Turkish, following your browser. You can switch at the top.
 
@@ -69,7 +71,7 @@ No language model is involved.
 
 - Works best with songs that have a clear beat and a clear chorus. Quiet acoustic songs often give weak results.
 - "Best part" is a guess based on the chorus, energy and repetition. Trust your ears.
-- If the app says a transition may cut a line, listen to it first.
+- If the app says a switch may cut a line, choose another place.
 - Use songs you have the right to use. Streaming downloads from Spotify or Apple Music are locked and cannot be opened.
 
 ## Development

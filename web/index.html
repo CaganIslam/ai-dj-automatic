@@ -23,32 +23,31 @@
   <div class="wrap"><section id="empty" class="empty hidden"><h2></h2><p></p><button class="primary"></button></section></div>
 
   <section id="decks" class="decks hidden" data-aria="decks">
-    <div class="wrap row"><span class="name" id="nameA"></span><span class="role" data-t="playing"></span><span class="spot" id="spotA"></span></div>
-    <div class="pair">
-      <div class="strip" id="stripA" tabindex="0" role="slider" data-aria="strip_a"><svg></svg><div class="shade"></div></div>
+    <div class="wrap row"><span class="name" id="nameA"></span><span class="role" data-t="playing"></span><span class="time" id="time"></span><span class="spot" id="spotA"></span></div>
+    <div class="pair" id="pair">
+      <div class="strip" id="stripA" tabindex="0" role="slider" data-aria="strip_a"><svg></svg><div class="shade"></div><div class="past" id="past"></div></div>
       <div class="gap"></div>
-      <div class="strip" id="stripB" tabindex="0" role="slider" data-aria="strip_b"><svg></svg><div class="shade"></div></div>
-      <div class="seam" id="seam"></div><div class="needle hidden" id="needle"></div>
+      <div class="strip" id="stripB" tabindex="0" role="slider" data-aria="strip_b"><svg></svg><div class="shade"></div><p id="waiting"></p></div>
+      <div class="seam" id="seam"></div><div class="needle" id="needle"></div>
     </div>
-    <div class="wrap row"><span class="name" id="nameB"></span><span class="role" data-t="up_next"></span><span class="spot" id="spotB"></span></div>
-    <div class="wrap legend"><span><i style="background:var(--chorus)"></i><span data-t="l_chorus"></span></span><span><i style="background:var(--verse)"></i><span data-t="l_verse"></span></span><span><i style="background:var(--instrumental)"></i><span data-t="l_inst"></span></span><span><i style="background:var(--edge)"></i><span data-t="l_edge"></span></span><span data-t="drag_hint"></span></div>
+    <div class="wrap row" id="rowB"><span class="name" id="nameB"></span><span class="role" data-t="up_next"></span><span class="spot" id="spotB"></span></div>
+    <div class="wrap legend"><span><i style="background:var(--chorus)"></i><span data-t="l_chorus"></span></span><span><i style="background:var(--verse)"></i><span data-t="l_verse"></span></span><span><i style="background:var(--instrumental)"></i><span data-t="l_inst"></span></span><span><i style="background:var(--edge)"></i><span data-t="l_edge"></span></span><span id="dragHint" data-t="drag_hint"></span></div>
   </section>
 
-  <section id="suggestions" class="wrap section hidden"><h2 id="heading"></h2><p id="sub"></p>
-    <div class="mode style" role="group" data-aria="style">
-      <button id="blend" data-t="blend"></button>
-      <button id="cut" data-t="cut"></button>
-    </div>
-    <p id="styleNote"></p><div id="options"></div></section>
-
-  <section id="mixPart" class="wrap section hidden">
-    <h2 data-t="your_mix"></h2><ol id="mix" class="mix"></ol>
-    <div class="finish"><button id="playAll"></button><button id="download" data-t="download"></button><button id="undo" class="plain" data-t="undo"></button><button id="restart" class="plain" data-t="restart"></button></div>
+  <section id="choose" class="wrap choose hidden">
+    <div><h2 id="askOut"></h2><div id="outs" class="places"></div></div>
+    <div><h2 id="askIn"></h2><div id="ins" class="places"></div></div>
+    <div><h2 data-t="ask_how"></h2><div id="hows" class="places"></div></div>
   </section>
 </main>
+<footer id="dock" class="dock hidden"><div class="wrap">
+  <button id="pause"></button><button id="finish" class="plain" data-t="finish"></button>
+  <div class="say"><b id="say"></b><span id="why"></span></div>
+  <button id="ok" class="primary"></button>
+</div></footer>
 <div id="toast" class="toast hidden" role="status"></div>
-<audio id="audio"></audio>
 <script src="/web/i18n.js"></script>
+<script src="/web/live.js"></script>
 <script src="/web/app.js"></script>
 </body>
 </html>

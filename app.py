@@ -1,5 +1,5 @@
 """AI DJ Automatic: a small server that only this computer can reach. Run: python app.py"""
-import hashlib
+import io
 import json
 import pathlib
 import queue
@@ -20,7 +20,7 @@ import numpy as np
 import soundfile as sf
 
 import engine
-from engine import AUDIO, DATA, ROOT, STEMS, SongError
+from engine import DATA, ROOT, STEMS, SongError
 
 PORT = 8799
 URL = f"http://127.0.0.1:{PORT}"
@@ -101,29 +101,10 @@ def add_song(path, title=None):
 
 
 # ---------- audio ----------
-def render(items, preview):
-    """items: [[name, entry bar, exit bar or None, "blend" or "cut"], ...]. Results are cached by content."""
-    checked = []
-    for name, a, b, style in items:
-        song = songs[name]
-        a, b = int(a), None if b is None else int(b)
-        if not 0 <= a < len(song["bars"]) or (b is not None and not a < b < len(song["bars"])):
-            raise SongError("exit_before_entry")
-        checked.append((song, a, b, "blend" if style == "blend" else "cut"))
-    if not checked:
-        raise SongError("empty_mix")
-    identity = json.dumps([engine.VERSION, engine.RENDER_VERSION, preview, [(s["name"], s["length"], s["bars"][a]["t"], b, style) for s, a, b, style in checked]])
-    key = hashlib.sha1(identity.encode()).hexdigest()[:16]
-    path, info = AUDIO / f"{key}.mp3", AUDIO / f"{key}.json"
-    with render_lock:
-        if not (path.exists() and info.exists()):
-            y, starts = engine.render_mix(checked, preview)
-            engine.save_mp3(y, path)
-            info.write_text(json.dumps(dict(starts=starts, seconds=round(len(y) / engine.SR, 2))))
-            for old in sorted(AUDIO.glob("*.mp3"), key=lambda p: -p.stat().st_mtime)[60:]:
-                old.unlink()
-                old.with_suffix(".json").unlink(missing_ok=True)
-    return dict(url=f"/audio/{path.name}", **json.loads(info.read_text()))
+def wav(y):
+    data = io.BytesIO()
+    sf.write(data, y, engine.SR, format="WAV", subtype="PCM_16")
+    return data.getvalue()
 
 
 # ---------- http ----------
@@ -134,30 +115,39 @@ def api_start(body):
     if not name:
         ready = list(songs.values())
         def best(a):
-            options = engine.suggest(a, engine.start_bar(a, best_only), [b for b in ready if b is not a], best_only)
-            return options[0][0]["score"] if options else 0
+            others = [engine.spots(a, engine.start_bar(a, best_only), b, best_only) for b in ready if b is not a]
+            return max((pair["score"] for o in others for row in o["pairs"] for pair in row), default=0)
         name = max(ready, key=best)["name"]
     return {"name": name, "in": engine.start_bar(songs[name], best_only)}
 
 
-def api_suggest(body):
-    skip = {*body.get("exclude", []), body["name"]}
-    others = [s for n, s in list(songs.items()) if n not in skip]
-    return engine.suggest(songs[body["name"]], int(body["in"]), others, bool(body.get("best_only", True)))
+def api_rank(body):
+    """The songs that could follow the playing one, best first."""
+    others = [s for n, s in list(songs.items()) if n != body["from"]]
+    return engine.rank(songs[body["from"]], int(body["start"]), others, bool(body.get("best_only", True)))
 
 
-def api_overlap(body):
-    """How two songs play together at a spot the user picked: [seconds before, seconds after, tempos too far apart]."""
-    a, b = songs[body["from"]], songs[body["to"]]
-    return engine.overlap(engine.plan_blend(a, int(body["start"]), int(body["out"]), b, int(body["in"])))
+def api_spots(body):
+    return engine.spots(songs[body["from"]], int(body["start"]), songs[body["to"]], bool(body.get("best_only", True)))
 
 
-def api_render(body):
-    items = [list(i) for i in body["items"]]
-    preview = bool(body.get("preview"))
-    if not preview and items and items[-1][2] is None:
-        items[-1][2] = engine.end_bar(songs[items[-1][0]], int(items[-1][1]), bool(body.get("best_only", True)))
-    return render(items, preview)
+def api_pair(body):
+    """How well a pair of places fits that the user found by dragging."""
+    point = lambda key: dict(i=int(body[key]), score=0.35)
+    return engine.score_pair(songs[body["from"]], int(body["start"]), point("out"), songs[body["to"]], point("in"), bool(body.get("best_only", True)))
+
+
+def api_switch(body):
+    """Prepare the audio of a switch. `first` is the first bar and `after` the first second of the playing song that may still change."""
+    a, b, out, into = songs[body["from"]], songs[body["to"]], int(body["out"]), int(body["in"])
+    first = next((i for i, bar in enumerate(a["bars"]) if i >= int(body["first"]) and bar["t"] >= float(body["after"])), len(a["bars"]))
+    if out - first < 2:
+        raise SongError("too_late")
+    if not (out < len(a["bars"]) and 0 <= into < len(b["bars"]) - 8):
+        raise SongError("no_room")
+    with render_lock:
+        y, info = engine.render_switch(a, first, out, b, into, "cut" if body.get("style") == "cut" else "blend")
+    return wav(y), "audio/wav", [("X-Switch", json.dumps(info))]
 
 
 def api_remove(body):
@@ -171,13 +161,12 @@ def api_remove(body):
     return {}
 
 
-ACTIONS = {"/api/start": api_start, "/api/suggest": api_suggest, "/api/overlap": api_overlap, "/api/render": api_render, "/api/remove": api_remove}
-
-
+ACTIONS = {"/api/start": api_start, "/api/rank": api_rank, "/api/spots": api_spots, "/api/pair": api_pair, "/api/switch": api_switch, "/api/remove": api_remove}
 PAGES = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/web/style.css": ("style.css", "text/css; charset=utf-8"),
     "/web/i18n.js": ("i18n.js", "text/javascript; charset=utf-8"),
+    "/web/live.js": ("live.js", "text/javascript; charset=utf-8"),
     "/web/app.js": ("app.js", "text/javascript; charset=utf-8"),
 }
 
@@ -221,24 +210,10 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/songs":
             fields = ("length", "bars", "segments", "entries", "exits")
             return self.send(200, [dict(s, data={k: songs[n][k] for k in fields} if s["state"] == "ready" else None) for n, s in list(states.items())])
-        match = re.fullmatch(r"/audio/([0-9a-f]{16}\.mp3)", path)
-        if match and (AUDIO / match[1]).exists():
-            return self.send_audio(AUDIO / match[1])
+        name = path.removeprefix("/live/").removesuffix(".wav")
+        if path == f"/live/{name}.wav" and name in songs:
+            return self.send(200, wav(engine.track(songs[name])), "audio/wav", [("Cache-Control", "no-store")])
         self.send(404, dict(code="not_found"))
-
-    def send_audio(self, path):
-        data = path.read_bytes()
-        headers = [("Accept-Ranges", "bytes")]
-        if self.path.endswith("?download"):
-            headers.append(("Content-Disposition", 'attachment; filename="my-mix.mp3"'))
-        r = re.fullmatch(r"bytes=(\d*)-(\d*)", self.headers.get("Range", ""))
-        if not r or not (r[1] or r[2]):
-            return self.send(200, data, "audio/mpeg", headers)
-        first = int(r[1]) if r[1] else max(0, len(data) - int(r[2]))
-        last = min(int(r[2]), len(data) - 1) if r[1] and r[2] else len(data) - 1
-        if first > last:
-            return self.send(416, b"", "audio/mpeg", [("Content-Range", f"bytes */{len(data)}")])
-        self.send(206, data[first : last + 1], "audio/mpeg", headers + [("Content-Range", f"bytes {first}-{last}/{len(data)}")])
 
     def do_PUT(self):
         if not self.is_local():
@@ -264,7 +239,10 @@ class Handler(BaseHTTPRequestHandler):
         try:
             body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
             action = ACTIONS.get(self.path)
-            self.send(200, action(body)) if action else self.send(404, dict(code="not_found"))
+            if not action:
+                return self.send(404, dict(code="not_found"))
+            result = action(body)
+            self.send(200, *(result if isinstance(result, tuple) else (result,)))
         except SongError as e:
             self.send(400, dict(code=str(e)))
         except KeyError:
@@ -289,7 +267,7 @@ def warm_up():
 def main():
     if "--setup" in sys.argv:
         return warm_up()
-    for folder in (SONGS, STEMS, AUDIO):
+    for folder in (SONGS, STEMS):
         folder.mkdir(parents=True, exist_ok=True)
     show = lambda: "--no-browser" in sys.argv or webbrowser.open(URL)
     try:

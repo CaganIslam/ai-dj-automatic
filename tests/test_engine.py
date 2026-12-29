@@ -11,7 +11,7 @@ import engine  # noqa: E402
 def song(name, bar=2.0, key=(0, 0), choruses=((10, 25), (40, 55)), clean=1.0, count=80):
     bars = [dict(t=i * bar, in_at=i * bar, in_clean=clean, out_at=i * bar, out_clean=clean, power=0.8, db_before=-14, db_after=-14) for i in range(count)]
     point = lambda i, n, where: dict(i=i, label="chorus", n=n, turn=1, turns=1, where=where, main=True, score=0.8, in_part=True)
-    return dict(name=name, length=count * bar, bar=bar, key=list(key), bars=bars,
+    return dict(name=name, length=count * bar, bar=bar, key=list(key), bars=bars, segments=[],
                 entries=[point(a, n, "start") for n, (a, _) in enumerate(choruses, 1)], exits=[point(b, n, "end") for n, (_, b) in enumerate(choruses, 1)])
 
 
@@ -40,17 +40,40 @@ def test_tempo_ratio_allows_double_time():
     assert abs(engine.tempo_ratio(song("a", 2.0), song("b", 1.0)) - 1) < 1e-9
 
 
-def test_suggest_prefers_similar_songs_and_gives_options():
+def test_rank_prefers_similar_songs():
     a, same, far = song("a"), song("same"), song("far", bar=2.7, key=(6, 0))
-    result = engine.suggest(a, 10, [far, same])
-    assert [options[0]["to"] for options in result] == ["same", "far"]
-    assert "tempo_same" in result[0][0]["reasons"] and "tempo_far" in result[1][0]["reasons"]
-    assert all(1 <= len(options) <= 3 and all(o["out"] > 10 for o in options) for options in result)
+    assert engine.rank(a, 10, [far, same]) == ["same", "far"]
+    assert "tempo_same" in engine.spots(a, 10, same)["pairs"][0][0]["reasons"]
+    assert "tempo_far" in engine.spots(a, 10, far)["pairs"][0][0]["reasons"]
+
+
+def test_spots_offer_later_exits_and_the_end_of_the_song():
+    found = engine.spots(song("a"), 30, song("b"))
+    assert [x["i"] for x in found["exits"]] == [55, 79]  # not the chorus that is already over
+    assert len(found["pairs"]) == 2 and all(len(row) == len(found["entries"]) for row in found["pairs"])
 
 
 def test_risky_cut_is_flagged():
-    result = engine.suggest(song("a"), 10, [song("b", clean=0.1)])
-    assert "vocal_risk" in result[0][0]["reasons"]
+    assert "vocal_risk" in engine.spots(song("a"), 10, song("b", clean=0.1))["pairs"][0][0]["reasons"]
+
+
+def test_switch_joins_both_songs_without_a_gap(monkeypatch):
+    noise = {name: np.random.default_rng(i).normal(0, 0.05, (160 * engine.SR, 2)).astype(np.float32) for i, name in enumerate(("a", "b"))}
+
+    def read(name, stem, t0=None, t1=None):
+        if t0 is None:
+            return noise[name]
+        i, j = round(t0 * engine.SR), round(t1 * engine.SR)
+        return np.pad(noise[name][max(i, 0) : j], ((max(0, -i), 0), (0, 0)))
+
+    monkeypatch.setattr(engine, "read_stem", read)
+    for bar, style in ((2.0, "blend"), (2.2, "blend"), (2.7, "blend"), (2.2, "cut")):
+        a, b = dict(song("a"), gain=0.8), dict(song("b", bar=bar, count=int(160 / bar)), gain=0.9)
+        y, info = engine.render_switch(a, 12, 40, b, 25, style)
+        i, j, n = round(info["leave"] * engine.SR), round(info["enter"] * engine.SR), 2000
+        same = lambda x, whole, k: min(np.abs(x - whole[k + d : k + d + n]).max() for d in (-1, 0, 1)) < 2e-3
+        assert same(y[:n], engine.track(a), i) and same(y[-n:], engine.track(b), j - n)
+        assert 0 < info["at"] < len(y) / engine.SR and info["bar"] > 25
 
 
 def test_safe_name():
