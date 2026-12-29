@@ -65,9 +65,13 @@ If Claude Code or Codex is installed and signed in on your Mac, a box appears un
 2. All-In-One finds beats, bars and sections.
 3. Possible exits (chorus ends) and entries (chorus starts) move to a nearby bar where the singer pauses, so lines are not cut in half.
 4. Pairs of exit and entry are scored on tempo, key, energy, vocals, and how strong that part of the song is.
-5. When two songs play together, the new one fades in under the last 4 to 8 bars of the old one, without its vocals. Halfway, it takes over the drums, and the bass too if the keys match. Its chorus lands exactly when the old song ends, and the old song fades out over the next bars.
-6. The two songs rarely have the same tempo, so they meet in the middle: over about 8 bars the old song slowly moves to a shared tempo, both play together there, and the new song slowly returns to its own. The pitch does not change. Outside a transition, songs always play at their own speed.
-7. If the tempos are more than 25% apart, the drums of the old song stop at its exit. Its last melody and words are held as a long echo, and the beat of the new song starts under it.
+5. For each pair, the app offers the ways to switch that fit, best first:
+   - **New vocals over this beat**: the playing song's beat goes on, the next song's vocals start over it, and 4 to 8 bars later the next song's own beat drops.
+   - **New beat under these vocals**: the other way round.
+   - **Blend**, **Echo out** and **Switch directly**.
+6. In a blend, the new one fades in under the last 4 to 8 bars of the old one, without its vocals. Halfway, it takes over the drums, and the bass too if the keys match. Its chorus lands exactly when the old song ends, and the old song fades out over the next bars.
+7. The two songs rarely have the same tempo, so they meet in the middle: over about 8 bars the old song slowly moves to a shared tempo, both play together there, and the new song slowly returns to its own. The pitch does not change. Outside a transition, songs always play at their own speed.
+8. If the tempos are more than 25% apart, the drums of the old song stop at its exit. Its last melody and words are held as a long echo, and the beat of the new song starts under it.
 
 No language model is needed. If you ask your own agent, it gets song titles, times and numbers, never audio.
 

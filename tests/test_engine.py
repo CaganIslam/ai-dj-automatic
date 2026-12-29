@@ -2,6 +2,7 @@ import pathlib
 import sys
 
 import numpy as np
+import pytest
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent.parent))
 import agent  # noqa: E402
@@ -14,6 +15,13 @@ def song(name, bar=2.0, key=(0, 0), choruses=((10, 25), (40, 55)), clean=1.0, co
     point = lambda i, n, where: dict(i=i, label="chorus", n=n, turn=1, turns=1, where=where, main=True, score=0.8, in_part=True)
     return dict(name=name, length=count * bar, bar=bar, key=list(key), bars=bars, segments=[],
                 entries=[point(a, n, "start") for n, (a, _) in enumerate(choruses, 1)], exits=[point(b, n, "end") for n, (_, b) in enumerate(choruses, 1)])
+
+
+@pytest.fixture(autouse=True)
+def sung_everywhere(monkeypatch):
+    """The songs of these tests have no audio files: everything is sung and has a beat."""
+    even = lambda s: dict(voice=np.ones(int(s["length"] * engine.FPS)), sung=np.ones(len(s["bars"])), drums=np.full(len(s["bars"]), -20.0))
+    monkeypatch.setattr(engine, "activity", even)
 
 
 def test_keys_match():
@@ -68,7 +76,7 @@ def test_switch_joins_both_songs_without_a_gap(monkeypatch):
         return np.pad(noise[name][max(i, 0) : j], ((max(0, -i), 0), (0, 0)))
 
     monkeypatch.setattr(engine, "read_stem", read)
-    for bar, style in ((2.0, "blend"), (2.2, "blend"), (2.7, "blend"), (2.2, "cut")):
+    for bar, style in ((2.0, "blend"), (2.2, "blend"), (2.7, "blend"), (2.2, "cut"), (2.2, "vocals"), (2.0, "beat"), (1.05, "vocals"), (2.2, "echo")):
         a, b = dict(song("a"), gain=0.8), dict(song("b", bar=bar, count=int(160 / bar)), gain=0.9)
         y, info = engine.render_switch(a, 12, 40, b, 25, style)
         i, j, n = round(info["leave"] * engine.SR), round(info["enter"] * engine.SR), 2000
@@ -153,6 +161,57 @@ def test_beat_offset():
     clicks[:: engine.SR // 2] = 1
     clicks = np.apply_along_axis(lambda c: np.convolve(c, np.exp(-np.arange(800) / 100), "same"), 0, clicks).astype(np.float32)
     assert abs(engine._beat_offset(clicks, np.roll(clicks, int(0.02 * engine.SR), 0)) - 0.02) < 0.004
+
+
+def loop_of(monkeypatch, sung=1.0, drums=-20.0, quiet_from=None):
+    """Pretend how much is sung in every bar and how loud the drums are."""
+    def activity(s):
+        level = np.full(len(s["bars"]), drums)
+        if quiet_from and s["name"] == "a":
+            level[quiet_from:] = -60
+        return dict(voice=np.full(int(s["length"] * engine.FPS), sung), sung=np.full(len(s["bars"]), sung), drums=level)
+    monkeypatch.setattr(engine, "activity", activity)
+
+
+def styles(a, b, out=40, into=40):
+    point = lambda i: dict(i=i, score=0.5)
+    return [s["style"] for s in engine.score_pair(a, 10, point(out), b, point(into), True)["styles"]]
+
+
+def test_singing_over_the_other_beat_is_offered_when_it_fits(monkeypatch):
+    assert styles(song("a"), song("b")) == ["vocals", "beat", "blend", "echo", "cut"]
+    assert "vocals" not in styles(song("a"), song("b", bar=2.3))  # a voice cannot be stretched that far
+    assert styles(song("a"), song("b", bar=2.7)) == ["echo", "cut"]
+    loop_of(monkeypatch, sung=0.1)
+    assert styles(song("a"), song("b")) == ["blend", "echo", "cut"]
+
+
+def test_clashing_keys_leave_only_the_drums():
+    pair = engine.score_pair(song("a"), 10, dict(i=40, score=0.5), song("b", key=(6, 0)), dict(i=40, score=0.5), True)
+    vocals = next(s for s in pair["styles"] if s["style"] == "vocals")
+    assert "drums_only" in vocals["reasons"] and vocals["after"] == 8.0  # four bars instead of eight
+
+
+def test_old_beat_repeats_if_the_song_goes_quiet(monkeypatch):
+    assert engine.plan_vocals(song("a"), 10, 40, song("b"), 40)["source"] == 40
+    loop_of(monkeypatch, quiet_from=40)
+    assert engine.plan_vocals(song("a"), 10, 40, song("b"), 40)["source"] == 32
+
+
+def test_only_one_singer_at_a_time():
+    a, b = song("a"), song("b")
+    line_a, line_b = engine.timeline(a, 0.0, 0, 40), engine.timeline(b, 80.0, 40, 60)
+    assert engine._change_singer(a, b, 79.8, 80.1, 0.0, line_a, line_b, 80.0) == (79.8, 80.1)  # they do not meet
+    leave, arrive = engine._change_singer(a, b, 80.5, 79.4, 0.0, line_a, line_b, 80.0)
+    assert abs(leave - arrive) < 1e-6 and 79.4 <= leave <= 80.5
+
+
+def test_voice_sits_on_the_beat():
+    t = np.arange(engine.SR * 4) / engine.SR
+    beat, voice = (np.stack([g * np.sin(2 * np.pi * f * t)] * 2, 1).astype(np.float32) for g, f in ((0.3, 90), (0.05, 400)))
+    down, up = engine._balance(beat, voice, -13.0)
+    assert down <= 1.3 and 1 < up <= 10 ** (7 / 20) + 1e-6
+    assert engine._voice_db(voice * up) - engine.level_db(beat * down) > engine._voice_db(voice) - engine.level_db(beat) + 6
 
 
 def test_agent_answer_is_limited_to_what_the_app_offered():

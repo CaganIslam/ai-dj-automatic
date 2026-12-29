@@ -77,7 +77,9 @@ def process(name):
                 raise SongError("analysis_failed")
             if found != target:
                 shutil.copy(found, target)
-    return engine.analyze(name)
+    song = engine.analyze(name)
+    engine.activity(song)  # keep it ready, the first suggestions need it
+    return song
 
 
 def worker():
