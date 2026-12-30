@@ -13,13 +13,16 @@
     <button id="best" aria-pressed="true" data-t="best"></button>
     <button id="long" aria-pressed="false" data-t="long"></button>
   </div>
+  <button id="auto" class="switch" aria-pressed="false"></button>
   <button id="add" data-t="add"></button>
   <button id="lang" class="plain" data-t="other_language"></button>
   <input id="file" type="file" accept=".mp3,.m4a,.wav,.flac,.ogg,.aac,.aiff,.aif" multiple class="hidden">
 </header>
 
 <main>
-  <div class="wrap"><div id="songs" class="songs"></div></div>
+  <form id="find" class="wrap find" role="search"><input id="query" type="search" maxlength="100" autocomplete="off"><button id="go" data-t="search"></button></form>
+  <div class="wrap"><div id="songs" class="songs"></div><button id="all" class="plain hidden"></button></div>
+  <section id="found" class="wrap found hidden"><h2 id="foundTitle"></h2><button id="closeFound" class="plain" data-t="close"></button><div id="results" class="rows"></div><p data-t="get_it"></p></section>
   <div class="wrap"><section id="empty" class="empty hidden"><h2></h2><p></p><button class="primary"></button></section></div>
 
   <section id="decks" class="decks hidden" data-aria="decks">
@@ -33,6 +36,8 @@
     <div class="wrap row" id="rowB"><span class="name" id="nameB"></span><span class="role" data-t="up_next"></span><span class="spot" id="spotB"></span></div>
     <div class="wrap legend"><span><i style="background:var(--chorus)"></i><span data-t="l_chorus"></span></span><span><i style="background:var(--verse)"></i><span data-t="l_verse"></span></span><span><i style="background:var(--instrumental)"></i><span data-t="l_inst"></span></span><span><i style="background:var(--edge)"></i><span data-t="l_edge"></span></span><span id="dragHint" data-t="drag_hint"></span></div>
   </section>
+
+  <section id="tips" class="wrap tips hidden"><h2 id="tipsTitle"></h2><div id="partners" class="places"></div><button id="ideas"></button></section>
 
   <form id="ask" class="wrap ask hidden"><label for="wish" id="askLabel"></label><input id="wish" maxlength="300" autocomplete="off"><button id="send"></button><p id="answer" role="status"></p></form>
 
@@ -48,6 +53,7 @@
   <button id="ok" class="primary"></button>
 </div></footer>
 <div id="toast" class="toast hidden" role="status"></div>
+<audio id="preview"></audio>
 <script src="/web/i18n.js"></script>
 <script src="/web/live.js"></script>
 <script src="/web/app.js"></script>

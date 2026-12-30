@@ -9,6 +9,7 @@ const live = {
     if (!this.ctx) { this.ctx = new AudioContext({ sampleRate: 44100 }); this.out = this.ctx.createGain(); this.out.connect(this.ctx.destination); }
     await this.ctx.resume();
   },
+  duck(on) { if (this.ctx) this.out.gain.setTargetAtTime(on ? 0.12 : 1, this.time, 0.15); }, // quiet while a preview plays
   get time() { return this.ctx.currentTime; },
   get paused() { return !!this.ctx && this.ctx.state !== "running"; },
   grid(t) { return Math.round(t * 44100) / 44100; },

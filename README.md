@@ -1,8 +1,8 @@
 # AI DJ Automatic
 
-Play a live set without knowing how to DJ. Drop in your songs and start one. While it plays, pick the next song, and the app suggests where to leave this one, where to enter the next one, and how to switch. You choose, press **Confirm**, and the switch happens live, on the beat, without the music stopping.
+Play a live set without knowing how to DJ. Drop in your songs and start one. While it plays, pick the next song, and the app suggests where to leave this one, where to enter the next one, and how to switch. You choose, press **Confirm**, and the switch happens live, on the beat, without the music stopping. Or press **Let the agent DJ** and do nothing at all.
 
-Everything runs on your Mac. No account, no API key, and your songs never leave the computer. If you like, your own AI agent can help you choose.
+Everything runs on your Mac. No account, no API key, and your songs never leave the computer. If you like, your own AI agent can choose the songs and write the mixes.
 
 ![The app playing a song, with the next one lined up below it and suggestions for the switch](docs/screenshot.png)
 
@@ -42,9 +42,9 @@ To uninstall, delete `~/AI-DJ-Automatic`, the Desktop shortcut and those cache f
 
 ## Use
 
-1. Drop at least two songs on the page (mp3, m4a, wav, flac, ogg, aiff). Each takes about 15 seconds to analyze.
+1. Drop your songs on the page (mp3, m4a, wav, flac, ogg, aiff), or put them in the folder `Music/AI DJ`, where the app picks them up on its own. Each takes about 15 seconds to analyze.
 2. Press a song. It starts right away and shows on the upper strip.
-3. Press the song you want next. It shows on the lower strip.
+3. Press the song you want next. Under the strips you see which of your songs go well with this one, and why. It shows on the lower strip.
 4. Choose where the playing song ends, where the next one starts, and how to switch. The best choice is marked **suggested**. You can also drag either strip, it snaps to the beat.
 5. Press **Confirm**. A countdown shows when the switch comes. Until then you can still press **Change**.
 6. After the switch, the next song moves up and you pick a new one.
@@ -55,9 +55,20 @@ If you do not confirm in time, the song keeps playing and the app suggests the n
 
 The page is in English or Turkish, following your browser. You can switch at the top.
 
-### Ask your own AI agent (optional)
+### Find songs
 
-If Claude Code or Codex is installed and signed in on your Mac, a box appears under the strips. Write what you want, for example "make it softer" or "what should come next?". The agent fills in the choices and says why, and you still press **Confirm**. No API key is needed. It uses your own account, about 1,000 to 4,000 tokens per question, and answers in a few seconds.
+The field at the top searches your own songs while you type. Press **Search** to look on the internet as well. You can listen to a preview, see the speed of the song and whether it fits the one that is playing, and open it in iTunes. The app does not download music. Put the file of a song you own into `Music/AI DJ` and it is added on its own.
+
+### Your own AI agent (optional)
+
+If Claude Code or Codex is installed and signed in on your Mac, you get more buttons. No API key is needed, they use your own account.
+
+- **Let the agent DJ**: the agent chooses the next song, writes the mix and confirms it, again and again. You can change every choice, or take over at any time. Without an agent the button is called **Play on its own** and the app chooses by its numbers.
+- **Let the agent mix it**: the agent writes a mix just for these two songs, for example "the new drums on bar 6, the bass two bars later, the old melody fades". The app checks it, plays it to itself, and sends it back if there is a hole in the music. This takes about 10 seconds.
+- **Suggest songs I do not have**: the agent has ideas, and only songs that really exist and have the right speed are shown.
+- **Ask**: write what you want, for example "make it softer" or "what should come next?".
+
+Each of these uses about 1,000 to 5,000 tokens.
 
 ## How it works
 
@@ -65,19 +76,22 @@ If Claude Code or Codex is installed and signed in on your Mac, a box appears un
 2. All-In-One finds beats, bars and sections.
 3. Possible exits (chorus ends) and entries (chorus starts) move to a nearby bar where the singer pauses, so lines are not cut in half.
 4. Pairs of exit and entry are scored on tempo, key, energy, vocals, and how strong that part of the song is.
-5. The playing song finishes its line and stops singing, but its music goes on. If its beat stops there, its last bars are repeated.
-6. The next song starts to sing over that music, usually for 8 bars. Then its own hi-hats and melody come in quietly, halfway its drums and bass take over, and the old music fades away. After 16 bars only the next song is left.
-7. The two songs rarely have the same tempo. Over about 8 bars the old song slowly moves to the tempo of the next one, so that the new voice stays within 5% of its own speed. Songs with a similar tempo are suggested first, because they sound the most natural.
-8. If the keys clash, the old music moves by up to two half steps to fit the new voice. If that is not enough, only its drums go on.
+5. Only songs that fit can follow each other: at most 6% apart in tempo (half and double time count as the same), with a place where the new voice fits the chords of the old music, and a steady beat there. To find it, the app compares the notes of both songs quarter by quarter, and may move the old music by up to 3 half steps. The other songs are greyed out with the reason. If nothing fits, the page tells you which BPM to add.
+6. The playing song finishes its line and stops singing, but its music goes on as loud as before. If other bars nearby fit the new voice better, or the music gets quieter there, 4 or 8 of those bars are repeated.
+7. The next song sings over that music for about 10 seconds, as if both were one song. Then its own beat takes over at the start of a phrase, and the old melody fades out under it. An agent can write another way to change over. It is a short list of moves that the app reads and checks, never code.
+8. Over about 8 bars before the switch the playing song moves to a tempo halfway between the two, and the next one slowly returns to its own.
 
-The code also has older ways to switch (blend, echo, direct, new beat under the old vocals). To get them as a third choice on the page, create an empty file named `data/all-ways` and restart the app.
+The code also has older ways to switch (blend, echo, direct, new beat under the old vocals). To get them on the page as well, create an empty file named `data/all-ways` and restart the app.
 
-No language model is needed. If you ask your own agent, it gets song titles, times and numbers, never audio.
+No language model is needed. If you use your own agent, it gets song titles, times and numbers, never audio. A search on the internet sends only the words you typed, or the titles your agent suggested, to iTunes and [ReccoBeats](https://reccobeats.com). Previews are played from iTunes and never saved.
 
 ## Limits
 
+- You need songs that are alike. Out of 8 random songs, often only a few pairs fit. Add 20 to 30 songs of one style with a similar tempo.
+- Matching tempo and chords do not always sound good, and an agent cannot hear the songs either. Trust your ears.
+- The speed of songs on the internet is not known for all of them.
 - Works best with songs that have a clear beat and a clear chorus. Quiet acoustic songs often give weak results.
-- "Best part" is a guess based on the chorus, energy and repetition. Trust your ears.
+- "Best part" is a guess based on the chorus, energy and repetition.
 - If the app says a switch may cut a line, choose another place.
 - Use songs you have the right to use. Streaming downloads from Spotify or Apple Music are locked and cannot be opened.
 
@@ -90,7 +104,7 @@ uv run python app.py
 uv run python -m pytest
 ```
 
-`engine.py` does the analysis, suggestions and audio. `app.py` is the local server. The page is in `web/`.
+`engine.py` does the analysis, suggestions and audio. `app.py` is the local server, `agent.py` talks to your AI agent and `discover.py` searches the internet. The page is in `web/`.
 
 ## License
 

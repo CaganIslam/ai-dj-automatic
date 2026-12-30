@@ -24,6 +24,8 @@
 ## Working on the code
 
 - `engine.py`: analysis, suggestions, rendering. Raise `VERSION` when the analysis output changes.
+- `agent.py`: what the user's own AI agent is asked. Its answers are data: check them, never run them.
+- `discover.py`: song search on the internet. It must not download or save music.
 - `app.py`: local server. It must only listen on 127.0.0.1 and keep the host and origin checks.
 - `web/`: plain HTML, CSS and JavaScript, no build step. All page texts are in `web/i18n.js`, in every language.
 - Run `uv run python -m pytest` before you commit. Never commit anything from `data/`, which holds the user's songs.
